@@ -75,6 +75,56 @@
     return String(rounded).replace('.', ',');
   }
 
+  /**
+   * Formatea un input de dinero en vivo (es-AR: puntos de miles y coma decimal)
+   * preservando la posicion exacta del cursor segun los caracteres significativos previos.
+   */
+  function formatMoneyInput(raw, cursorPos) {
+    var str = String(raw || '');
+    var pos = typeof cursorPos === 'number' && cursorPos >= 0 ? cursorPos : str.length;
+
+    // Contar cuantos digitos o comas habia antes del cursor
+    var sigBefore = 0;
+    for (var i = 0; i < Math.min(pos, str.length); i++) {
+      var ch = str.charAt(i);
+      if ((ch >= '0' && ch <= '9') || ch === ',') sigBefore++;
+    }
+
+    // Limpiar dejando solo digitos y la primera coma decimal (si la hay)
+    var cleaned = '';
+    var seenComma = false;
+    for (var j = 0; j < str.length; j++) {
+      var c = str.charAt(j);
+      if (c >= '0' && c <= '9') {
+        cleaned += c;
+      } else if (c === ',' && !seenComma) {
+        cleaned += ',';
+        seenComma = true;
+      }
+    }
+
+    if (!cleaned) return { value: '', cursor: 0 };
+
+    var parts = cleaned.split(',');
+    var intPart = parts[0].replace(/^0+(?=\d)/, '');
+    if (!intPart && seenComma) intPart = '0';
+    var decPart = parts.length > 1 ? parts[1].slice(0, 2) : '';
+
+    var formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    var formatted = seenComma ? (formattedInt + ',' + decPart) : formattedInt;
+
+    // Recalcular cursor exacto
+    var newCursor = 0;
+    var count = 0;
+    while (newCursor < formatted.length && count < sigBefore) {
+      var fc = formatted.charAt(newCursor);
+      if ((fc >= '0' && fc <= '9') || fc === ',') count++;
+      newCursor++;
+    }
+
+    return { value: formatted, cursor: newCursor };
+  }
+
   function formatMoney(num, allowDecimals) {
     if (typeof num !== 'number' || !isFinite(num)) return '$0';
     var isNeg = num < 0;
@@ -469,6 +519,7 @@
     parseNum: parseNum,
     hasAmbiguousQtyDot: hasAmbiguousQtyDot,
     formatEditableNum: formatEditableNum,
+    formatMoneyInput: formatMoneyInput,
     formatMoney: formatMoney,
     formatNumber: formatNumber,
     normalizeInsumoKey: normalizeInsumoKey,

@@ -19,8 +19,10 @@
     syncStatus: 'idle', // 'ok' | 'busy' | 'offline' | 'auth' | 'idle'
     syncMessage: 'Listo',
     searchQuery: '',
-    view: 'home', // 'home' | 'editor'
+    view: 'home', // 'home' | 'detail' | 'editor'
+    detailProductId: null,
     editorMode: 'new', // 'new' | 'edit'
+    editorReturnTo: 'home', // 'home' | 'detail'
     editingId: null,
     draft: null,
     initialDraftJson: '',
@@ -372,7 +374,7 @@
       var card = document.createElement('button');
       card.type = 'button';
       card.className = 'product-card';
-      card.addEventListener('click', function () { openEditEditor(prod.id); });
+      card.addEventListener('click', function () { openProductDetail(prod.id); });
 
       var top = document.createElement('div');
       top.className = 'product-card-top';
@@ -419,7 +421,7 @@
         ? (m.beUnidades > m.cantidad ? 'Recuperarías en ' + m.beUnidades + ' u.' : 'Recuperás inversión en ' + m.beUnidades + ' u.')
         : 'Completar datos';
       var rightFoot = document.createElement('span');
-      rightFoot.textContent = 'Editar →';
+      rightFoot.textContent = 'Ver resumen →';
       foot.appendChild(leftFoot);
       foot.appendChild(rightFoot);
       card.appendChild(foot);
@@ -444,14 +446,120 @@
 
   function showHomeScreen(fromPop) {
     state.view = 'home';
+    state.detailProductId = null;
     state.activeAcIndex = -1;
     document.getElementById('viewEditor').classList.add('hidden');
+    document.getElementById('viewDetail').classList.add('hidden');
     document.getElementById('viewHome').classList.remove('hidden');
     renderHome();
+    if (!fromPop) {
+      while (nav.stack.length > 0 && (nav.stack[nav.stack.length - 1].id === 'editor' || nav.stack[nav.stack.length - 1].id === 'detail')) {
+        nav.popTopViaUi();
+      }
+    }
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }
+
+  /* ========================================================================
+     Vista 1.5: Resumen / Detalle del Producto
+     ======================================================================== */
+  function openProductDetail(productId) {
+    var prod = state.products.find(function (p) { return p.id === productId && !p.deleted; });
+    if (!prod) return;
+    state.view = 'detail';
+    state.detailProductId = prod.id;
+    document.getElementById('viewHome').classList.add('hidden');
+    document.getElementById('viewEditor').classList.add('hidden');
+    document.getElementById('viewDetail').classList.remove('hidden');
+    renderProductDetail(prod);
+    nav.push('detail', function () {
+      state.view = 'home';
+      state.detailProductId = null;
+      document.getElementById('viewDetail').classList.add('hidden');
+      document.getElementById('viewHome').classList.remove('hidden');
+      renderHome();
+    });
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }
+
+  function showDetailFromEditor(fromPop) {
+    var prod = state.products.find(function (p) { return p.id === state.detailProductId && !p.deleted; });
+    if (!prod) {
+      showHomeScreen(fromPop);
+      return;
+    }
+    state.view = 'detail';
+    state.activeAcIndex = -1;
+    document.getElementById('viewEditor').classList.add('hidden');
+    document.getElementById('viewHome').classList.add('hidden');
+    document.getElementById('viewDetail').classList.remove('hidden');
+    renderProductDetail(prod);
     if (!fromPop && nav.stack.length > 0 && nav.stack[nav.stack.length - 1].id === 'editor') {
       nav.popTopViaUi();
     }
     window.scrollTo({ top: 0, behavior: 'auto' });
+  }
+
+  function renderProductDetail(prod) {
+    var m = Calc.computeProductMetrics(prod);
+    var insumos = Array.isArray(prod.insumos) ? prod.insumos : [];
+    document.getElementById('detailTitle').textContent = 'Resumen';
+    document.getElementById('detailProductName').textContent = prod.nombre || 'Producto sin nombre';
+    document.getElementById('detailProductSub').textContent =
+      'Lote de ' + Calc.formatNumber(m.cantidad) + ' u. · ' + insumos.length + (insumos.length === 1 ? ' insumo' : ' insumos');
+    document.getElementById('detailSellPrice').textContent = Calc.formatMoney(m.precioVenta);
+    document.getElementById('detailInsumosTotalBadge').textContent = 'Total: ' + Calc.formatMoney(m.inversionTotal);
+
+    renderResultsInto(document.getElementById('detailResultsContainer'), m, { interactive: false });
+
+    var listEl = document.getElementById('detailInsumosList');
+    listEl.textContent = '';
+    insumos.forEach(function (ins) {
+      var row = document.createElement('div');
+      row.className = 'detail-insumo-row';
+
+      var left = document.createElement('div');
+      var nameSpan = document.createElement('span');
+      nameSpan.className = 'detail-insumo-name';
+      nameSpan.textContent = ins.nombre || 'Insumo sin nombre';
+      var descSpan = document.createElement('span');
+      descSpan.className = 'detail-insumo-desc';
+
+      var unitCost = Calc.calcInsumoUnitCost(ins, m.cantidad);
+      var totalItem = 0;
+      if (ins.modo === 'paquete') {
+        var paqs = Calc.ceilSafe((Calc.parseNum(ins.usaCantidad, 'qty') * m.cantidad) / Math.max(1e-9, Calc.parseNum(ins.traeCantidad, 'qty')));
+        totalItem = paqs * Calc.parseNum(ins.precioCompra, 'money');
+        descSpan.textContent = 'Paquete ' + Calc.formatMoney(ins.precioCompra) + ' (' + Calc.formatNumber(ins.traeCantidad) + ' ' + (ins.unidadMedida || 'g') + ') · Usa ' + Calc.formatNumber(ins.usaCantidad) + ' ' + (ins.unidadMedida || 'g');
+      } else if (ins.modo === 'lote') {
+        var cantC = Calc.parseNum(ins.usaCantidad, 'qty') || 1;
+        totalItem = Calc.parseNum(ins.precioCompra, 'money') * cantC;
+        descSpan.textContent = cantC > 1
+          ? 'Para el lote · ' + Calc.formatNumber(cantC) + ' × ' + Calc.formatMoney(ins.precioCompra)
+          : 'Para el lote · Gasto fijo';
+      } else {
+        totalItem = unitCost * m.cantidad;
+        descSpan.textContent = 'Por producto · ' + Calc.formatMoney(ins.precioCompra) + ' × ' + Calc.formatNumber(ins.usaCantidad || 1);
+      }
+
+      left.appendChild(nameSpan);
+      left.appendChild(descSpan);
+
+      var right = document.createElement('div');
+      right.className = 'detail-insumo-costs';
+      var totSpan = document.createElement('span');
+      totSpan.className = 'detail-insumo-total';
+      totSpan.textContent = Calc.formatMoney(totalItem);
+      var unitSpan = document.createElement('span');
+      unitSpan.className = 'detail-insumo-unit';
+      unitSpan.textContent = Calc.formatMoney(unitCost, true) + ' c/u';
+      right.appendChild(totSpan);
+      right.appendChild(unitSpan);
+
+      row.appendChild(left);
+      row.appendChild(right);
+      listEl.appendChild(row);
+    });
   }
 
   /* ========================================================================
@@ -480,19 +588,24 @@
     };
   }
 
+  function formatMoneyForInput(num) {
+    var raw = Calc.formatEditableNum(num);
+    return raw ? Calc.formatMoneyInput(raw, raw.length).value : '';
+  }
+
   function draftFromProduct(prod) {
     return {
       id: prod.id,
       nombre: prod.nombre || '',
       cantidadLote: Calc.formatEditableNum(prod.cantidadLote || 1) || '1',
-      precioVenta: Calc.formatEditableNum(prod.precioVenta || 0),
+      precioVenta: formatMoneyForInput(prod.precioVenta || 0),
       paquetesEnteros: prod.paquetesEnteros !== false,
       insumos: (Array.isArray(prod.insumos) && prod.insumos.length > 0 ? prod.insumos : [createEmptyInsumo()]).map(function (ins) {
         return {
           id: ins.id || newUid(),
           nombre: ins.nombre || '',
           modo: ins.modo === 'paquete' || ins.modo === 'lote' ? ins.modo : 'unidad',
-          precioCompra: Calc.formatEditableNum(ins.precioCompra),
+          precioCompra: formatMoneyForInput(ins.precioCompra),
           traeCantidad: Calc.formatEditableNum(ins.traeCantidad),
           unidadMedida: ins.unidadMedida || 'g',
           usaCantidad: Calc.formatEditableNum(ins.usaCantidad) || '1'
@@ -509,18 +622,20 @@
     return state.view === 'editor' && state.draft && serializeDraftSnapshot(state.draft) !== state.initialDraftJson;
   }
 
-  function openNewEditor(prefilledDraft) {
+  function openNewEditor(prefilledDraft, returnTo) {
     state.editorMode = 'new';
+    state.editorReturnTo = returnTo || 'home';
     state.editingId = null;
     state.draft = prefilledDraft || createEmptyDraft();
     state.initialDraftJson = prefilledDraft ? '' : serializeDraftSnapshot(state.draft);
     enterEditorView();
   }
 
-  function openEditEditor(productId) {
+  function openEditEditor(productId, returnTo) {
     var prod = state.products.find(function (p) { return p.id === productId && !p.deleted; });
     if (!prod) return;
     state.editorMode = 'edit';
+    state.editorReturnTo = returnTo || 'home';
     state.editingId = prod.id;
     state.draft = draftFromProduct(prod);
     state.initialDraftJson = serializeDraftSnapshot(state.draft);
@@ -531,6 +646,7 @@
     state.view = 'editor';
     state.activeAcIndex = -1;
     document.getElementById('viewHome').classList.add('hidden');
+    document.getElementById('viewDetail').classList.add('hidden');
     document.getElementById('viewEditor').classList.remove('hidden');
 
     var isEdit = state.editorMode === 'edit';
@@ -552,16 +668,21 @@
     window.scrollTo({ top: 0, behavior: 'auto' });
   }
 
+  function closeEditorToOrigin(fromPop) {
+    if (state.editorReturnTo === 'detail' && state.detailProductId) {
+      showDetailFromEditor(fromPop);
+    } else {
+      showHomeScreen(fromPop);
+    }
+  }
+
   function closeEditorFromBack() {
     if (isDraftDirty()) {
       nav.push('editor', function () { closeEditorFromBack(); });
       openUnsavedModal();
       return;
     }
-    state.view = 'home';
-    document.getElementById('viewEditor').classList.add('hidden');
-    document.getElementById('viewHome').classList.remove('hidden');
-    renderHome();
+    closeEditorToOrigin(true);
   }
 
   function draftToNumericProduct(draft) {
@@ -606,6 +727,8 @@
       nameInput.placeholder = 'Nombre del insumo (ej: Algodón, Hoja...)';
       nameInput.value = ins.nombre;
       nameInput.autocomplete = 'off';
+      nameInput.autocapitalize = 'sentences';
+      nameInput.setAttribute('enterkeyhint', 'next');
 
       var dropdown = document.createElement('div');
       dropdown.className = 'autocomplete-dropdown hidden';
@@ -723,6 +846,9 @@
         traeInput.className = 'input';
         traeInput.placeholder = '500';
         traeInput.value = ins.traeCantidad;
+        traeInput.spellcheck = false;
+        traeInput.setAttribute('enterkeyhint', 'next');
+        attachSmartFocusSelect(traeInput);
         traeInput.addEventListener('input', function () {
           ins.traeCantidad = traeInput.value;
           updateInsumoFooter(idx);
@@ -786,6 +912,50 @@
     });
   }
 
+  function attachSmartFocusSelect(inp) {
+    inp.addEventListener('focus', function () {
+      setTimeout(function () {
+        try {
+          if (inp.value) inp.select();
+        } catch (e) {}
+      }, 0);
+    });
+  }
+
+  function applyMoneyFormattingToInput(inp) {
+    var formatted = Calc.formatMoneyInput(inp.value, inp.selectionStart);
+    if (inp.value !== formatted.value) {
+      inp.value = formatted.value;
+      try {
+        inp.setSelectionRange(formatted.cursor, formatted.cursor);
+      } catch (e) {}
+    }
+    return formatted.value;
+  }
+
+  function focusNextEditorInput(currentInput) {
+    var editor = document.getElementById('viewEditor');
+    var all = Array.prototype.slice.call(editor.querySelectorAll('input:not([type="hidden"]):not([disabled])')).filter(function (el) {
+      return el.offsetParent !== null;
+    });
+    var idx = all.indexOf(currentInput);
+    if (idx >= 0 && idx < all.length - 1) {
+      var nextEl = all[idx + 1];
+      nextEl.focus();
+      setTimeout(function () {
+        try { nextEl.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
+      }, 60);
+    } else {
+      currentInput.blur();
+      var resEl = document.getElementById('resultsContainer');
+      if (resEl) {
+        setTimeout(function () {
+          try { resEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+        }, 80);
+      }
+    }
+  }
+
   function buildNumField(labelText, placeholder, value, isMoney, onChange, inputId) {
     var wrap = document.createElement('div');
     var lbl = document.createElement('label');
@@ -808,17 +978,24 @@
     inp.className = 'input' + (isMoney ? ' has-prefix' : '');
     inp.placeholder = placeholder;
     inp.value = value;
+    inp.spellcheck = false;
+    inp.setAttribute('enterkeyhint', 'next');
     if (inputId) inp.id = inputId;
+
+    attachSmartFocusSelect(inp);
 
     var dotHint = document.createElement('span');
     dotHint.className = 'field-hint hidden';
     dotHint.textContent = 'Usá coma para decimales (ej: 1,5)';
 
     inp.addEventListener('input', function () {
-      if (!isMoney) {
-        dotHint.classList.toggle('hidden', !Calc.hasAmbiguousQtyDot(inp.value));
+      var val = inp.value;
+      if (isMoney) {
+        val = applyMoneyFormattingToInput(inp);
+      } else {
+        dotHint.classList.toggle('hidden', !Calc.hasAmbiguousQtyDot(val));
       }
-      onChange(inp.value);
+      onChange(val);
     });
 
     inputWrap.appendChild(inp);
@@ -894,7 +1071,7 @@
     if (!ins) return;
     ins.nombre = entry.nombre;
     ins.modo = entry.modo;
-    ins.precioCompra = Calc.formatEditableNum(entry.precioCompra);
+    ins.precioCompra = formatMoneyForInput(entry.precioCompra);
     ins.traeCantidad = entry.modo === 'paquete' ? Calc.formatEditableNum(entry.traeCantidad) : '';
     ins.unidadMedida = entry.unidadMedida || 'g';
     ins.usaCantidad = entry.modo === 'paquete' ? '' : (Calc.formatEditableNum(entry.usaCantidad) || '1');
@@ -996,7 +1173,7 @@
         chip.className = 'chip-price' + (Math.abs(m.precioVenta - sug.price) < 0.01 ? ' active' : '');
         chip.textContent = sug.label + ' · ' + Calc.formatMoney(sug.price);
         chip.addEventListener('click', function () {
-          state.draft.precioVenta = Calc.formatEditableNum(sug.price);
+          state.draft.precioVenta = formatMoneyForInput(sug.price);
           document.getElementById('prodSellPrice').value = state.draft.precioVenta;
           updateEditorCalculations();
         });
@@ -1010,7 +1187,11 @@
   }
 
   function renderResultsPanel(m) {
-    var container = document.getElementById('resultsContainer');
+    renderResultsInto(document.getElementById('resultsContainer'), m, { interactive: true });
+  }
+
+  function renderResultsInto(container, m, opts) {
+    var interactive = !opts || opts.interactive !== false;
     container.textContent = '';
 
     if (!m.valid) {
@@ -1111,7 +1292,7 @@
     beCard.appendChild(legend);
     container.appendChild(beCard);
 
-    if (m.limitingYield && m.limitingYield > m.cantidad) {
+    if (interactive && m.limitingYield && m.limitingYield > m.cantidad) {
       var resYieldBox = document.createElement('div');
       resYieldBox.className = 'yield-suggestion';
       resYieldBox.style.marginTop = '0';
@@ -1175,7 +1356,7 @@
     var comparisons = Calc.buildPriceComparisons(m);
     var tableTitle = document.createElement('h4');
     tableTitle.className = 'field-label';
-    tableTitle.textContent = 'Probá otros precios (tocá una fila)';
+    tableTitle.textContent = interactive ? 'Probá otros precios (tocá una fila)' : 'Comparativa de precios';
     container.appendChild(tableTitle);
 
     var tableWrap = document.createElement('div');
@@ -1197,12 +1378,16 @@
     comparisons.forEach(function (row) {
       var tr = document.createElement('tr');
       if (row.isCurrent) tr.className = 'row-current';
-      tr.addEventListener('click', function () {
-        state.draft.precioVenta = Calc.formatEditableNum(row.price);
-        document.getElementById('prodSellPrice').value = state.draft.precioVenta;
-        updateEditorCalculations();
-        showToast('Probando precio: ' + Calc.formatMoney(row.price));
-      });
+      if (interactive) {
+        tr.addEventListener('click', function () {
+          state.draft.precioVenta = formatMoneyForInput(row.price);
+          document.getElementById('prodSellPrice').value = state.draft.precioVenta;
+          updateEditorCalculations();
+          showToast('Probando precio: ' + Calc.formatMoney(row.price));
+        });
+      } else {
+        tr.style.cursor = 'default';
+      }
 
       var tdPrice = document.createElement('td');
       tdPrice.textContent = Calc.formatMoney(row.price) + (row.isCurrent ? ' (Actual)' : '');
@@ -1336,12 +1521,13 @@
     saveLocalProducts();
     state.editorMode = 'edit';
     state.editingId = record.id;
+    state.detailProductId = record.id;
     state.initialDraftJson = serializeDraftSnapshot(state.draft);
     scheduleSync(true);
 
     showToast('"' + record.nombre + '" guardado', { type: 'success' });
     if (returnHomeAfter) {
-      showHomeScreen(false);
+      closeEditorToOrigin(false);
     } else {
       document.getElementById('editorTitle').textContent = 'Editar producto';
       document.getElementById('btnSaveProduct').textContent = 'Guardar cambios';
@@ -1384,7 +1570,11 @@
       return;
     }
 
-    var idx = state.products.findIndex(function (p) { return p.id === state.editingId && !p.deleted; });
+    deleteProductById(state.editingId);
+  }
+
+  function deleteProductById(productId) {
+    var idx = state.products.findIndex(function (p) { return p.id === productId && !p.deleted; });
     if (idx === -1) return;
     var snapshot = JSON.parse(JSON.stringify(state.products[idx]));
 
@@ -1415,7 +1605,10 @@
   }
 
   function copyWhatsAppSummary() {
-    var numericProd = draftToNumericProduct(state.draft);
+    copyWhatsAppSummaryForProduct(draftToNumericProduct(state.draft));
+  }
+
+  function copyWhatsAppSummaryForProduct(numericProd) {
     var m = Calc.computeProductMetrics(numericProd);
     if (!m.valid) {
       showToast('Completá los costos y el precio de venta para copiar.');
@@ -1601,11 +1794,46 @@
       }
     });
 
+    document.getElementById('btnDetailBack').addEventListener('click', function () {
+      showHomeScreen(false);
+    });
+
+    function openDetailEdit() {
+      if (!state.detailProductId) return;
+      openEditEditor(state.detailProductId, 'detail');
+    }
+
+    document.getElementById('btnDetailEditTop').addEventListener('click', openDetailEdit);
+    document.getElementById('btnDetailEdit').addEventListener('click', openDetailEdit);
+
+    document.getElementById('btnDetailDuplicate').addEventListener('click', function () {
+      var prod = state.products.find(function (p) { return p.id === state.detailProductId && !p.deleted; });
+      if (!prod) return;
+      var cloned = draftFromProduct(prod);
+      cloned.id = newUid();
+      cloned.nombre = cloned.nombre ? cloned.nombre + ' (copia)' : '';
+      cloned.insumos = cloned.insumos.map(function (ins) {
+        ins.id = newUid();
+        return ins;
+      });
+      openNewEditor(cloned, 'detail');
+      showToast('Copia lista para editar y guardar como producto nuevo');
+    });
+
+    document.getElementById('btnDetailCopy').addEventListener('click', function () {
+      var prod = state.products.find(function (p) { return p.id === state.detailProductId && !p.deleted; });
+      if (prod) copyWhatsAppSummaryForProduct(prod);
+    });
+
+    document.getElementById('btnDetailDelete').addEventListener('click', function () {
+      if (state.detailProductId) deleteProductById(state.detailProductId);
+    });
+
     document.getElementById('btnEditorBack').addEventListener('click', function () {
       if (isDraftDirty()) {
         openUnsavedModal();
       } else {
-        showHomeScreen(false);
+        closeEditorToOrigin(false);
       }
     });
 
@@ -1639,7 +1867,9 @@
       state.draft.nombre = e.target.value;
     });
 
-    document.getElementById('prodBatchQty').addEventListener('input', function (e) {
+    var prodBatchEl = document.getElementById('prodBatchQty');
+    attachSmartFocusSelect(prodBatchEl);
+    prodBatchEl.addEventListener('input', function (e) {
       state.draft.cantidadLote = e.target.value;
       document.getElementById('prodBatchDotHint').classList.toggle('hidden', !Calc.hasAmbiguousQtyDot(e.target.value));
       updateEditorCalculations();
@@ -1649,14 +1879,23 @@
       var val = e.currentTarget.dataset.yield;
       if (!val) return;
       state.draft.cantidadLote = val;
-      document.getElementById('prodBatchQty').value = val;
+      prodBatchEl.value = val;
       updateEditorCalculations();
       showToast('Lote ajustado a ' + val + ' unidades');
     });
 
-    document.getElementById('prodSellPrice').addEventListener('input', function (e) {
-      state.draft.precioVenta = e.target.value;
+    var prodSellEl = document.getElementById('prodSellPrice');
+    attachSmartFocusSelect(prodSellEl);
+    prodSellEl.addEventListener('input', function () {
+      state.draft.precioVenta = applyMoneyFormattingToInput(prodSellEl);
       updateEditorCalculations();
+    });
+
+    document.getElementById('viewEditor').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && e.target && e.target.tagName === 'INPUT') {
+        e.preventDefault();
+        focusNextEditorInput(e.target);
+      }
     });
 
     // Modal PIN
@@ -1703,7 +1942,7 @@
       document.getElementById('modalUnsaved').classList.add('hidden');
       nav.popTopViaUi();
       state.initialDraftJson = serializeDraftSnapshot(state.draft);
-      showHomeScreen(false);
+      closeEditorToOrigin(false);
     });
     document.getElementById('btnUnsavedStay').addEventListener('click', function () {
       document.getElementById('modalUnsaved').classList.add('hidden');

@@ -42,6 +42,61 @@
       <div id="homeListContainer" class="products-grid"></div>
     </section>
 
+    <!-- ==================== VISTA 1.5: RESUMEN DEL PRODUCTO ==================== -->
+    <section id="viewDetail" class="view hidden">
+      <header class="editor-top-bar">
+        <button type="button" id="btnDetailBack" class="btn btn-outline btn-back" aria-label="Volver a mis productos">
+          ← Volver
+        </button>
+        <h2 id="detailTitle" class="editor-title">Resumen</h2>
+        <button type="button" id="btnDetailEditTop" class="btn btn-primary btn-sm">
+          Editar
+        </button>
+      </header>
+
+      <div class="detail-layout">
+        <div class="card">
+          <div class="detail-head-meta">
+            <div>
+              <h3 id="detailProductName" class="detail-product-name"></h3>
+              <span id="detailProductSub" class="detail-product-sub"></span>
+            </div>
+            <div class="detail-price-pill">
+              <span class="detail-price-label">Precio de venta</span>
+              <strong id="detailSellPrice" class="detail-price-val">$0</strong>
+            </div>
+          </div>
+
+          <div id="detailResultsContainer"></div>
+
+          <div class="editor-actions">
+            <button type="button" id="btnDetailEdit" class="btn btn-primary btn-lg">
+              Editar producto e insumos
+            </button>
+            <button type="button" id="btnDetailDuplicate" class="btn btn-soft">
+              Crear nuevo a partir de este
+            </button>
+            <div class="editor-actions-row">
+              <button type="button" id="btnDetailCopy" class="btn btn-outline">
+                Copiar resumen
+              </button>
+              <button type="button" id="btnDetailDelete" class="btn btn-outline-danger">
+                Eliminar producto
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">Insumos cargados</h3>
+            <span id="detailInsumosTotalBadge" class="pill-badge">Total: $0</span>
+          </div>
+          <div id="detailInsumosList" class="detail-insumos-list"></div>
+        </div>
+      </div>
+    </section>
+
     <!-- ==================== VISTA 2: CREAR / EDITAR PRODUCTO ==================== -->
     <section id="viewEditor" class="view hidden">
       <header class="editor-top-bar">
@@ -87,6 +142,8 @@
                 class="input"
                 placeholder="Ej: Velas aromáticas, Cuaderno A5..."
                 autocomplete="off"
+                autocapitalize="sentences"
+                enterkeyhint="next"
               >
             </div>
 
@@ -99,6 +156,8 @@
                 class="input"
                 placeholder="Ej: 24 o 16"
                 autocomplete="off"
+                spellcheck="false"
+                enterkeyhint="next"
               >
               <p id="prodBatchDotHint" class="field-hint hidden">
                 Si quisiste poner un decimal (ej. 1,5), usá coma.
@@ -146,8 +205,10 @@
                   inputmode="decimal"
                   id="prodSellPrice"
                   class="input has-prefix input-highlight"
-                  placeholder="Ej: 3000"
+                  placeholder="Ej: 3.000"
                   autocomplete="off"
+                  spellcheck="false"
+                  enterkeyhint="done"
                 >
               </div>
             </div>

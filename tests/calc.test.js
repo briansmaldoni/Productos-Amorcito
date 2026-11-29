@@ -162,3 +162,15 @@ test('Caso real Bolitas de Navidad: $47.300 + 12 impresiones ($1.500) + $5.000 c
   assert.equal(m.gananciaNetaLote, 121700);
 });
 
+test('formatMoneyInput formatea miles es-AR y conserva posicion del cursor', () => {
+  assert.deepEqual(Calc.formatMoneyInput('47300', 5), { value: '47.300', cursor: 6 });
+  // Insertar un digito en el medio ("487.300" con cursor despues del "8")
+  assert.deepEqual(Calc.formatMoneyInput('487.300', 2), { value: '487.300', cursor: 2 });
+  // Editar "47.300" cambiando 7->8 (input "48300" con cursor en 2 -> "48.300" con cursor en 2)
+  assert.deepEqual(Calc.formatMoneyInput('48300', 2), { value: '48.300', cursor: 2 });
+  // Centavos con coma
+  assert.deepEqual(Calc.formatMoneyInput('1250,5', 6), { value: '1.250,5', cursor: 7 });
+  assert.deepEqual(Calc.formatMoneyInput('', 0), { value: '', cursor: 0 });
+});
+
+

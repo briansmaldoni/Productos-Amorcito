@@ -370,6 +370,117 @@ input, select, textarea {
   color: var(--text-secondary);
 }
 
+/* ==================== VISTA RESUMEN (DETAIL) ==================== */
+.detail-layout {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+  align-items: start;
+}
+
+@media (min-width: 880px) {
+  .detail-layout {
+    grid-template-columns: 1.15fr 0.85fr;
+    gap: 20px;
+  }
+}
+
+.detail-head-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.detail-product-name {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.detail-product-sub {
+  display: block;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.detail-price-pill {
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  border-radius: var(--radius-md);
+  padding: 8px 12px;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.detail-price-label {
+  display: block;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--primary);
+  text-transform: uppercase;
+}
+
+.detail-price-val {
+  display: block;
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--primary-hover);
+}
+
+.detail-insumos-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.detail-insumo-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--surface-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.detail-insumo-name {
+  font-weight: 700;
+  color: var(--text);
+  font-size: 0.92rem;
+  display: block;
+}
+
+.detail-insumo-desc {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  display: block;
+}
+
+.detail-insumo-costs {
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.detail-insumo-total {
+  display: block;
+  font-weight: 800;
+  font-size: 0.9rem;
+  color: var(--text);
+}
+
+.detail-insumo-unit {
+  display: block;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--primary);
+}
+
 /* ==================== EDITOR ==================== */
 .editor-top-bar {
   display: flex;
