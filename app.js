@@ -1111,6 +1111,32 @@
     beCard.appendChild(legend);
     container.appendChild(beCard);
 
+    if (m.limitingYield && m.limitingYield > m.cantidad) {
+      var resYieldBox = document.createElement('div');
+      resYieldBox.className = 'yield-suggestion';
+      resYieldBox.style.marginTop = '0';
+      resYieldBox.style.marginBottom = '14px';
+
+      var resYieldTxt = document.createElement('span');
+      resYieldTxt.textContent = 'Tu paquete de "' + m.limitingName + '" alcanza para armar ' + m.limitingYield + ' productos.';
+
+      var resYieldBtn = document.createElement('button');
+      resYieldBtn.type = 'button';
+      resYieldBtn.className = 'btn btn-primary btn-sm';
+      resYieldBtn.textContent = 'Pasar lote a ' + m.limitingYield + ' u.';
+      resYieldBtn.addEventListener('click', function () {
+        var val = String(m.limitingYield);
+        state.draft.cantidadLote = val;
+        document.getElementById('prodBatchQty').value = val;
+        updateEditorCalculations();
+        showToast('Lote actualizado a ' + val + ' unidades', { type: 'success' });
+      });
+
+      resYieldBox.appendChild(resYieldTxt);
+      resYieldBox.appendChild(resYieldBtn);
+      container.appendChild(resYieldBox);
+    }
+
     // Grilla de 4 metricas
     var metricsGrid = document.createElement('div');
     metricsGrid.className = 'metrics-grid';

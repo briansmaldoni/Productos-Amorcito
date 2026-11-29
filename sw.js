@@ -1,4 +1,4 @@
-var CACHE_NAME = 'presupuesto-amorcito-v3';
+var CACHE_NAME = 'presupuesto-amorcito-v4';
 var ASSETS = [
   './',
   './index.html',
