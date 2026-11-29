@@ -1,0 +1,11 @@
+# Credenciales y secretos locales
+.clasprc.json
+.env
+.env.*
+
+# Dependencias y artefactos temporales
+node_modules/
+graphify-out/
+*.log
+.DS_Store
+Thumbs.db

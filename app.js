@@ -1,0 +1,1705 @@
+(function () {
+  'use strict';
+
+  var Calc = window.CalcEngine;
+  var GAS_EXEC_URL = 'https://script.google.com/macros/s/AKfycbzexQ7u6MwJIszqigIE1Se_xcvLxNvdLPg-Wqxfgc00sixrZxZ8vT4VjuBnsUrTnWU8/exec';
+  var STORAGE_PREFIX = 'presupuesto_amorcito_v1_';
+  var KEY_PRODUCTS = STORAGE_PREFIX + 'products';
+  var KEY_TOKEN = STORAGE_PREFIX + 'device_token';
+  var KEY_SERVER_REV = STORAGE_PREFIX + 'server_rev';
+  var KEY_LOCAL_ONLY = STORAGE_PREFIX + 'local_only';
+
+  var UNITS = ['g', 'kg', 'ml', 'L', 'cm', 'm', 'u'];
+
+  var state = {
+    products: [],
+    serverRev: 0,
+    deviceToken: '',
+    localOnly: false,
+    syncStatus: 'idle', // 'ok' | 'busy' | 'offline' | 'auth' | 'idle'
+    syncMessage: 'Listo',
+    searchQuery: '',
+    view: 'home', // 'home' | 'editor'
+    editorMode: 'new', // 'new' | 'edit'
+    editingId: null,
+    draft: null,
+    initialDraftJson: '',
+    pendingCascade: null,
+    activeAcIndex: -1,
+    syncTimer: null,
+    syncInFlight: false,
+    lastToastBackTime: 0
+  };
+
+  /* ========================================================================
+     Persistencia Local Segura
+     ======================================================================== */
+  function readStorage(key, fallback) {
+    try {
+      var val = localStorage.getItem(key);
+      return val !== null ? val : fallback;
+    } catch (e) {
+      return fallback;
+    }
+  }
+
+  function writeStorage(key, value) {
+    try {
+      localStorage.setItem(key, value);
+    } catch (e) {
+      showToast('No se pudo guardar en el almacenamiento del celu.');
+    }
+  }
+
+  function loadLocalState() {
+    try {
+      var raw = readStorage(KEY_PRODUCTS, '[]');
+      var parsed = JSON.parse(raw);
+      state.products = Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+      state.products = [];
+    }
+    state.deviceToken = readStorage(KEY_TOKEN, '');
+    state.serverRev = parseInt(readStorage(KEY_SERVER_REV, '0'), 10) || 0;
+    state.localOnly = readStorage(KEY_LOCAL_ONLY, '') === '1';
+  }
+
+  function saveLocalProducts() {
+    writeStorage(KEY_PRODUCTS, JSON.stringify(state.products));
+    writeStorage(KEY_SERVER_REV, String(state.serverRev));
+  }
+
+  function newUid() {
+    if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+      return window.crypto.randomUUID();
+    }
+    var arr = new Uint32Array(4);
+    if (window.crypto && window.crypto.getRandomValues) {
+      window.crypto.getRandomValues(arr);
+    } else {
+      for (var i = 0; i < 4; i++) arr[i] = Math.floor(Math.random() * 0xffffffff);
+    }
+    return 'id_' + Array.from(arr).map(function (n) { return n.toString(16); }).join('');
+  }
+
+  /* ========================================================================
+     Gestor LIFO de Navegacion (Android TWA Hardware Back)
+     ======================================================================== */
+  var nav = {
+    stack: [],
+    suppressPop: 0,
+    init: function () {
+      history.replaceState({ root: true }, '');
+      window.addEventListener('popstate', function () {
+        if (nav.suppressPop > 0) {
+          nav.suppressPop -= 1;
+          return;
+        }
+        if (nav.stack.length > 0) {
+          var top = nav.stack.pop();
+          if (typeof top.onPop === 'function') top.onPop();
+          return;
+        }
+        if (state.view === 'editor') {
+          if (isDraftDirty()) {
+            history.pushState({ layer: 'editor' }, '');
+            nav.stack.push({ id: 'editor', onPop: function () { closeEditorFromBack(); } });
+            openUnsavedModal();
+          } else {
+            showHomeScreen(true);
+          }
+          return;
+        }
+        var now = Date.now();
+        if (now - state.lastToastBackTime < 2200) {
+          return;
+        }
+        state.lastToastBackTime = now;
+        history.pushState({ rootGuard: true }, '');
+        showToast('Tocá Atrás de nuevo para salir');
+      });
+    },
+    push: function (id, onPop) {
+      nav.stack.push({ id: id, onPop: onPop });
+      history.pushState({ layer: id }, '');
+    },
+    popTopViaUi: function () {
+      if (nav.stack.length === 0) return;
+      nav.stack.pop();
+      nav.suppressPop += 1;
+      history.back();
+    },
+    replaceTopId: function (newId, newOnPop) {
+      if (nav.stack.length > 0) {
+        nav.stack[nav.stack.length - 1] = { id: newId, onPop: newOnPop };
+        history.replaceState({ layer: newId }, '');
+      } else {
+        nav.push(newId, newOnPop);
+      }
+    }
+  };
+
+  /* ========================================================================
+     Comunicacion con Google Apps Script (text/plain sin preflight CORS)
+     ======================================================================== */
+  async function postGas(payload) {
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, 22000);
+    try {
+      var res = await fetch(GAS_EXEC_URL, {
+        method: 'POST',
+        redirect: 'follow',
+        credentials: 'omit',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+        signal: ctrl.signal
+      });
+      var rawText = await res.text();
+      try {
+        return JSON.parse(rawText);
+      } catch (e) {
+        return {
+          ok: false,
+          code: 'SERVER_HTML_RESPONSE',
+          message: 'El servidor respondió un formato inesperado. Si actualizaste Apps Script hace poco, autorizá permisos en el editor.'
+        };
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        code: err && err.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR',
+        message: 'Sin conexión en este momento.'
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function setSyncPill(status, text) {
+    state.syncStatus = status;
+    state.syncMessage = text;
+    var pill = document.getElementById('btnSyncPill');
+    var label = document.getElementById('syncPillText');
+    pill.classList.remove('is-ok', 'is-busy', 'is-warn');
+    if (status === 'ok') pill.classList.add('is-ok');
+    else if (status === 'busy') pill.classList.add('is-busy');
+    else if (status === 'auth' || status === 'offline') pill.classList.add('is-warn');
+    label.textContent = text;
+  }
+
+  function mergeServerProducts(serverList, pendingIds) {
+    var byId = {};
+    for (var i = 0; i < serverList.length; i++) {
+      var sp = serverList[i];
+      if (!sp || !sp.id) continue;
+      byId[sp.id] = Object.assign({}, sp, { dirty: false, baseRev: sp.rev || 0 });
+    }
+    // Preservar cambios locales que todavia siguen pendientes
+    for (var j = 0; j < state.products.length; j++) {
+      var lp = state.products[j];
+      if (lp && lp.dirty && pendingIds[lp.id]) {
+        byId[lp.id] = lp;
+      }
+    }
+    state.products = Object.keys(byId).map(function (k) { return byId[k]; });
+    saveLocalProducts();
+  }
+
+  function scheduleSync(immediate) {
+    if (state.syncTimer) clearTimeout(state.syncTimer);
+    if (!state.deviceToken) {
+      if (!state.localOnly) setSyncPill('auth', 'Ingresar clave para nube');
+      else setSyncPill('offline', 'Guardado en el celu');
+      return;
+    }
+    setSyncPill('busy', 'Sincronizando...');
+    state.syncTimer = setTimeout(function () {
+      runSync();
+    }, immediate ? 50 : 600);
+  }
+
+  async function runSync() {
+    if (state.syncInFlight || !state.deviceToken) return;
+    state.syncInFlight = true;
+    setSyncPill('busy', 'Sincronizando...');
+
+    var dirtyItems = state.products.filter(function (p) { return p && p.dirty; });
+    var pendingIds = {};
+    var changes = dirtyItems.map(function (p) {
+      pendingIds[p.id] = true;
+      return {
+        id: p.id,
+        baseRev: p.baseRev || 0,
+        deleted: Boolean(p.deleted),
+        clientMutationId: p.clientMutationId || newUid(),
+        nombre: p.nombre,
+        cantidadLote: p.cantidadLote,
+        precioVenta: p.precioVenta,
+        paquetesEnteros: p.paquetesEnteros,
+        insumos: p.insumos
+      };
+    });
+
+    var resp = await postGas({
+      action: 'sync',
+      deviceToken: state.deviceToken,
+      changes: changes
+    });
+
+    state.syncInFlight = false;
+
+    if (resp && resp.ok) {
+      // Limpiar flag dirty de lo enviado que fue aceptado
+      state.products.forEach(function (p) {
+        if (pendingIds[p.id]) p.dirty = false;
+      });
+      state.serverRev = resp.serverRev || state.serverRev;
+      var stillDirty = {};
+      mergeServerProducts(Array.isArray(resp.products) ? resp.products : [], stillDirty);
+      setSyncPill('ok', 'Sincronizado');
+      if (state.view === 'home') renderHome();
+      return;
+    }
+
+    if (resp && (resp.code === 'UNAUTHORIZED' || resp.code === 'SERVER_PIN_NOT_CONFIGURED')) {
+      state.deviceToken = '';
+      writeStorage(KEY_TOKEN, '');
+      setSyncPill('auth', 'Clave requerida');
+      openPinModal(resp.code === 'SERVER_PIN_NOT_CONFIGURED' ? resp.message : 'Sesión vencida o clave cambiada. Ingresá tu clave.');
+      return;
+    }
+
+    setSyncPill('offline', 'Sin señal · guardado local');
+  }
+
+  /* ========================================================================
+     Toasts No Intrusivos
+     ======================================================================== */
+  function showToast(message, options) {
+    var opts = options || {};
+    var container = document.getElementById('toastContainer');
+    var toast = document.createElement('div');
+    toast.className = 'toast' + (opts.type === 'success' ? ' is-success' : '');
+
+    var msgSpan = document.createElement('span');
+    msgSpan.textContent = message;
+    toast.appendChild(msgSpan);
+
+    var timerId = null;
+    if (typeof opts.onUndo === 'function') {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toast-undo';
+      btn.textContent = 'Deshacer';
+      btn.addEventListener('click', function () {
+        clearTimeout(timerId);
+        toast.remove();
+        opts.onUndo();
+      });
+      toast.appendChild(btn);
+    }
+
+    container.appendChild(toast);
+    timerId = setTimeout(function () {
+      toast.remove();
+    }, opts.onUndo ? 6000 : 2800);
+  }
+
+  /* ========================================================================
+     Vista 1: Mis Productos (Home)
+     ======================================================================== */
+  function getActiveProducts() {
+    return state.products
+      .filter(function (p) { return p && !p.deleted; })
+      .sort(function (a, b) {
+        return String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
+      });
+  }
+
+  function renderHome() {
+    var active = getActiveProducts();
+    var searchWrap = document.getElementById('homeSearchWrap');
+    var container = document.getElementById('homeListContainer');
+    container.textContent = '';
+
+    if (active.length === 0) {
+      searchWrap.classList.add('hidden');
+      var emptyCard = document.createElement('div');
+      emptyCard.className = 'empty-home-card';
+
+      var h2 = document.createElement('h2');
+      h2.textContent = 'Todavía no hay productos';
+      var p = document.createElement('p');
+      p.textContent = 'Cargá tu primer producto con sus insumos para saber en cuántas ventas empezás a ganar.';
+      var bigBtn = document.createElement('button');
+      bigBtn.type = 'button';
+      bigBtn.className = 'btn btn-primary btn-hero-new';
+      bigBtn.textContent = '+ Nuevo';
+      bigBtn.addEventListener('click', function () { openNewEditor(); });
+
+      emptyCard.appendChild(h2);
+      emptyCard.appendChild(p);
+      emptyCard.appendChild(bigBtn);
+      container.appendChild(emptyCard);
+      return;
+    }
+
+    searchWrap.classList.remove('hidden');
+    var q = Calc.normalizeSearchText(state.searchQuery);
+    var filtered = active.filter(function (prod) {
+      if (!q) return true;
+      if (Calc.normalizeSearchText(prod.nombre).indexOf(q) !== -1) return true;
+      var ins = Array.isArray(prod.insumos) ? prod.insumos : [];
+      for (var i = 0; i < ins.length; i++) {
+        if (Calc.normalizeSearchText(ins[i].nombre).indexOf(q) !== -1) return true;
+      }
+      return false;
+    });
+
+    if (filtered.length === 0) {
+      var noRes = document.createElement('div');
+      noRes.className = 'empty-home-card';
+      var msg = document.createElement('p');
+      msg.textContent = 'No encontramos productos que coincidan con "' + state.searchQuery + '".';
+      noRes.appendChild(msg);
+      container.appendChild(noRes);
+      return;
+    }
+
+    filtered.forEach(function (prod) {
+      var m = Calc.computeProductMetrics(prod);
+      var card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'product-card';
+      card.addEventListener('click', function () { openEditEditor(prod.id); });
+
+      var top = document.createElement('div');
+      top.className = 'product-card-top';
+
+      var titleBox = document.createElement('div');
+      var h3 = document.createElement('h3');
+      h3.className = 'product-card-name';
+      h3.textContent = prod.nombre || 'Producto sin nombre';
+      var sub = document.createElement('span');
+      sub.className = 'product-card-sub';
+      var insCount = Array.isArray(prod.insumos) ? prod.insumos.length : 0;
+      sub.textContent = 'Lote de ' + Calc.formatNumber(m.cantidad) + ' u. · ' + insCount + (insCount === 1 ? ' insumo' : ' insumos');
+      titleBox.appendChild(h3);
+      titleBox.appendChild(sub);
+
+      var badge = document.createElement('span');
+      if (m.precioVenta <= m.costoUnitario || m.beUnidades > m.cantidad) {
+        badge.className = 'badge-alert';
+        badge.textContent = m.precioVenta <= m.costoUnitario ? 'Revisar precio' : 'No cubre lote';
+      } else {
+        badge.className = 'badge-ok';
+        badge.textContent = 'Gana desde #' + m.desdeProducto;
+      }
+
+      top.appendChild(titleBox);
+      top.appendChild(badge);
+      card.appendChild(top);
+
+      var stats = document.createElement('div');
+      stats.className = 'product-card-stats';
+      stats.appendChild(buildStatCol('Costo c/u', Calc.formatMoney(m.costoUnitario, true)));
+      stats.appendChild(buildStatCol('Venta c/u', Calc.formatMoney(m.precioVenta)));
+      stats.appendChild(buildStatCol(
+        'Ganancia lote',
+        (m.gananciaNetaLote >= 0 ? '+' : '') + Calc.formatMoney(m.gananciaNetaLote),
+        m.gananciaNetaLote >= 0 ? 'var(--success-strong)' : 'var(--danger)'
+      ));
+      card.appendChild(stats);
+
+      var foot = document.createElement('div');
+      foot.className = 'product-card-foot';
+      var leftFoot = document.createElement('span');
+      leftFoot.textContent = m.valid
+        ? (m.beUnidades > m.cantidad ? 'Recuperarías en ' + m.beUnidades + ' u.' : 'Recuperás inversión en ' + m.beUnidades + ' u.')
+        : 'Completar datos';
+      var rightFoot = document.createElement('span');
+      rightFoot.textContent = 'Editar →';
+      foot.appendChild(leftFoot);
+      foot.appendChild(rightFoot);
+      card.appendChild(foot);
+
+      container.appendChild(card);
+    });
+  }
+
+  function buildStatCol(label, val, color) {
+    var div = document.createElement('div');
+    var l = document.createElement('span');
+    l.className = 'pc-stat-label';
+    l.textContent = label;
+    var v = document.createElement('span');
+    v.className = 'pc-stat-val';
+    v.textContent = val;
+    if (color) v.style.color = color;
+    div.appendChild(l);
+    div.appendChild(v);
+    return div;
+  }
+
+  function showHomeScreen(fromPop) {
+    state.view = 'home';
+    state.activeAcIndex = -1;
+    document.getElementById('viewEditor').classList.add('hidden');
+    document.getElementById('viewHome').classList.remove('hidden');
+    renderHome();
+    if (!fromPop && nav.stack.length > 0 && nav.stack[nav.stack.length - 1].id === 'editor') {
+      nav.popTopViaUi();
+    }
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }
+
+  /* ========================================================================
+     Vista 2: Editor Unificado de Producto
+     ======================================================================== */
+  function createEmptyInsumo() {
+    return {
+      id: newUid(),
+      nombre: '',
+      modo: 'unidad',
+      precioCompra: '',
+      traeCantidad: '',
+      unidadMedida: 'g',
+      usaCantidad: '1'
+    };
+  }
+
+  function createEmptyDraft() {
+    return {
+      id: newUid(),
+      nombre: '',
+      cantidadLote: '1',
+      precioVenta: '',
+      paquetesEnteros: true,
+      insumos: [createEmptyInsumo()]
+    };
+  }
+
+  function draftFromProduct(prod) {
+    return {
+      id: prod.id,
+      nombre: prod.nombre || '',
+      cantidadLote: Calc.formatEditableNum(prod.cantidadLote || 1) || '1',
+      precioVenta: Calc.formatEditableNum(prod.precioVenta || 0),
+      paquetesEnteros: prod.paquetesEnteros !== false,
+      insumos: (Array.isArray(prod.insumos) && prod.insumos.length > 0 ? prod.insumos : [createEmptyInsumo()]).map(function (ins) {
+        return {
+          id: ins.id || newUid(),
+          nombre: ins.nombre || '',
+          modo: ins.modo === 'paquete' || ins.modo === 'lote' ? ins.modo : 'unidad',
+          precioCompra: Calc.formatEditableNum(ins.precioCompra),
+          traeCantidad: Calc.formatEditableNum(ins.traeCantidad),
+          unidadMedida: ins.unidadMedida || 'g',
+          usaCantidad: Calc.formatEditableNum(ins.usaCantidad) || '1'
+        };
+      })
+    };
+  }
+
+  function serializeDraftSnapshot(draft) {
+    return JSON.stringify(draft);
+  }
+
+  function isDraftDirty() {
+    return state.view === 'editor' && state.draft && serializeDraftSnapshot(state.draft) !== state.initialDraftJson;
+  }
+
+  function openNewEditor(prefilledDraft) {
+    state.editorMode = 'new';
+    state.editingId = null;
+    state.draft = prefilledDraft || createEmptyDraft();
+    state.initialDraftJson = prefilledDraft ? '' : serializeDraftSnapshot(state.draft);
+    enterEditorView();
+  }
+
+  function openEditEditor(productId) {
+    var prod = state.products.find(function (p) { return p.id === productId && !p.deleted; });
+    if (!prod) return;
+    state.editorMode = 'edit';
+    state.editingId = prod.id;
+    state.draft = draftFromProduct(prod);
+    state.initialDraftJson = serializeDraftSnapshot(state.draft);
+    enterEditorView();
+  }
+
+  function enterEditorView() {
+    state.view = 'editor';
+    state.activeAcIndex = -1;
+    document.getElementById('viewHome').classList.add('hidden');
+    document.getElementById('viewEditor').classList.remove('hidden');
+
+    var isEdit = state.editorMode === 'edit';
+    document.getElementById('editorTitle').textContent = isEdit ? 'Editar producto' : 'Nuevo producto';
+    document.getElementById('btnSaveProduct').textContent = isEdit ? 'Guardar cambios' : 'Guardar producto';
+    document.getElementById('btnDuplicateNew').classList.toggle('hidden', !isEdit);
+    document.getElementById('btnResetOrDelete').textContent = isEdit ? 'Eliminar producto' : 'Limpiar';
+
+    document.getElementById('prodName').value = state.draft.nombre;
+    document.getElementById('prodBatchQty').value = state.draft.cantidadLote;
+    document.getElementById('prodSellPrice').value = state.draft.precioVenta;
+    document.getElementById('prodWholePacks').checked = state.draft.paquetesEnteros;
+
+    renderInsumosList();
+    updateEditorCalculations();
+
+    nav.push('editor', function () {
+      closeEditorFromBack();
+    });
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }
+
+  function closeEditorFromBack() {
+    if (isDraftDirty()) {
+      nav.push('editor', function () { closeEditorFromBack(); });
+      openUnsavedModal();
+      return;
+    }
+    state.view = 'home';
+    document.getElementById('viewEditor').classList.add('hidden');
+    document.getElementById('viewHome').classList.remove('hidden');
+    renderHome();
+  }
+
+  function draftToNumericProduct(draft) {
+    return {
+      id: draft.id,
+      nombre: String(draft.nombre || '').trim(),
+      cantidadLote: Math.max(1, Calc.parseNum(draft.cantidadLote, 'qty') || 1),
+      precioVenta: Calc.parseNum(draft.precioVenta, 'money'),
+      paquetesEnteros: Boolean(draft.paquetesEnteros),
+      insumos: draft.insumos.map(function (ins) {
+        return {
+          id: ins.id,
+          nombre: String(ins.nombre || '').trim(),
+          modo: ins.modo,
+          precioCompra: Calc.parseNum(ins.precioCompra, 'money'),
+          traeCantidad: ins.modo === 'paquete' ? Calc.parseNum(ins.traeCantidad, 'qty') : 1,
+          unidadMedida: ins.modo === 'paquete' ? (ins.unidadMedida || 'g') : 'u',
+          usaCantidad: ins.modo === 'lote' ? 1 : Calc.parseNum(ins.usaCantidad, 'qty')
+        };
+      })
+    };
+  }
+
+  function renderInsumosList() {
+    var list = document.getElementById('insumosList');
+    list.textContent = '';
+
+    state.draft.insumos.forEach(function (ins, idx) {
+      var card = document.createElement('div');
+      card.className = 'insumo-card';
+
+      // Top row: Name with autocomplete + delete
+      var top = document.createElement('div');
+      top.className = 'insumo-top';
+
+      var acWrap = document.createElement('div');
+      acWrap.className = 'autocomplete-wrap';
+
+      var nameInput = document.createElement('input');
+      nameInput.type = 'text';
+      nameInput.className = 'input';
+      nameInput.placeholder = 'Nombre del insumo (ej: Algodón, Hoja...)';
+      nameInput.value = ins.nombre;
+      nameInput.autocomplete = 'off';
+
+      var dropdown = document.createElement('div');
+      dropdown.className = 'autocomplete-dropdown hidden';
+      dropdown.id = 'ac_drop_' + idx;
+
+      nameInput.addEventListener('input', function () {
+        ins.nombre = nameInput.value;
+        state.activeAcIndex = idx;
+        renderAutocompleteDropdown(idx, nameInput.value, dropdown);
+        updateInsumoFooter(idx);
+        updateEditorCalculations();
+      });
+
+      nameInput.addEventListener('focus', function () {
+        state.activeAcIndex = idx;
+        renderAutocompleteDropdown(idx, nameInput.value, dropdown);
+      });
+
+      nameInput.addEventListener('blur', function () {
+        setTimeout(function () {
+          dropdown.classList.add('hidden');
+        }, 180);
+      });
+
+      acWrap.appendChild(nameInput);
+      acWrap.appendChild(dropdown);
+
+      var delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn-icon-danger';
+      delBtn.title = 'Quitar insumo';
+      delBtn.setAttribute('aria-label', 'Quitar insumo');
+      delBtn.textContent = '✕';
+      delBtn.addEventListener('click', function () {
+        removeInsumoAt(idx);
+      });
+
+      top.appendChild(acWrap);
+      top.appendChild(delBtn);
+      card.appendChild(top);
+
+      // 3-mode selector
+      var modeSwitch = document.createElement('div');
+      modeSwitch.className = 'mode-switch';
+      [
+        { key: 'unidad', label: 'Por unidad' },
+        { key: 'paquete', label: 'Paquete / peso' },
+        { key: 'lote', label: 'Gasto del lote' }
+      ].forEach(function (opt) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'mode-btn' + (ins.modo === opt.key ? ' active' : '');
+        b.textContent = opt.label;
+        b.addEventListener('click', function () {
+          if (ins.modo === opt.key) return;
+          ins.modo = opt.key;
+          if (opt.key === 'unidad' && !ins.usaCantidad) ins.usaCantidad = '1';
+          if (opt.key === 'paquete' && !ins.usaCantidad) ins.usaCantidad = '';
+          renderInsumosList();
+          updateEditorCalculations();
+        });
+        modeSwitch.appendChild(b);
+      });
+      card.appendChild(modeSwitch);
+
+      // Mode-specific fields
+      if (ins.modo === 'unidad') {
+        var gridU = document.createElement('div');
+        gridU.className = 'insumo-fields-grid';
+        gridU.appendChild(buildNumField('Precio c/u ($)', 'Ej: 1000', ins.precioCompra, true, function (val) {
+          ins.precioCompra = val;
+          updateInsumoFooter(idx);
+          updateEditorCalculations();
+        }));
+        gridU.appendChild(buildNumField('Cantidad por producto', '1', ins.usaCantidad, false, function (val) {
+          ins.usaCantidad = val;
+          updateInsumoFooter(idx);
+          updateEditorCalculations();
+        }));
+        card.appendChild(gridU);
+      } else if (ins.modo === 'lote') {
+        card.appendChild(buildNumField('Gasto total del lote ($)', 'Ej: 70300', ins.precioCompra, true, function (val) {
+          ins.precioCompra = val;
+          updateInsumoFooter(idx);
+          updateEditorCalculations();
+        }));
+      } else {
+        var gridP = document.createElement('div');
+        gridP.className = 'insumo-fields-pack';
+        gridP.appendChild(buildNumField('Precio paquete ($)', 'Ej: 8000', ins.precioCompra, true, function (val) {
+          ins.precioCompra = val;
+          updateInsumoFooter(idx);
+          updateEditorCalculations();
+        }));
+
+        // Trae + Unidad
+        var packWrap = document.createElement('div');
+        var packLbl = document.createElement('label');
+        packLbl.className = 'insumo-field-label';
+        packLbl.textContent = 'El paquete trae';
+        var packRow = document.createElement('div');
+        packRow.className = 'pack-size-row';
+
+        var traeInput = document.createElement('input');
+        traeInput.type = 'text';
+        traeInput.inputMode = 'decimal';
+        traeInput.className = 'input';
+        traeInput.placeholder = '500';
+        traeInput.value = ins.traeCantidad;
+        traeInput.addEventListener('input', function () {
+          ins.traeCantidad = traeInput.value;
+          updateInsumoFooter(idx);
+          updateEditorCalculations();
+        });
+
+        var unitSelect = document.createElement('select');
+        unitSelect.className = 'select-unit';
+        unitSelect.setAttribute('aria-label', 'Unidad de medida');
+        UNITS.forEach(function (u) {
+          var opt = document.createElement('option');
+          opt.value = u;
+          opt.textContent = u;
+          if (ins.unidadMedida === u) opt.selected = true;
+          unitSelect.appendChild(opt);
+        });
+        unitSelect.addEventListener('change', function () {
+          ins.unidadMedida = unitSelect.value;
+          updateInsumoFooter(idx);
+          updateEditorCalculations();
+        });
+
+        packRow.appendChild(traeInput);
+        packRow.appendChild(unitSelect);
+        packWrap.appendChild(packLbl);
+        packWrap.appendChild(packRow);
+        gridP.appendChild(packWrap);
+        card.appendChild(gridP);
+
+        var usaWrap = document.createElement('div');
+        usaWrap.style.marginTop = '8px';
+        usaWrap.appendChild(buildNumField(
+          'Cuánto usa cada producto (' + (ins.unidadMedida || 'g') + ')',
+          'Ej: 30',
+          ins.usaCantidad,
+          false,
+          function (val) {
+            ins.usaCantidad = val;
+            updateInsumoFooter(idx);
+            updateEditorCalculations();
+          },
+          'ins_usa_' + idx
+        ));
+        card.appendChild(usaWrap);
+      }
+
+      // Footer
+      var foot = document.createElement('div');
+      foot.className = 'insumo-foot';
+      var extra = document.createElement('span');
+      extra.id = 'ins_extra_' + idx;
+      var costBadge = document.createElement('span');
+      costBadge.className = 'insumo-unit-badge';
+      costBadge.id = 'ins_cost_' + idx;
+      foot.appendChild(extra);
+      foot.appendChild(costBadge);
+      card.appendChild(foot);
+
+      list.appendChild(card);
+      updateInsumoFooter(idx);
+    });
+  }
+
+  function buildNumField(labelText, placeholder, value, isMoney, onChange, inputId) {
+    var wrap = document.createElement('div');
+    var lbl = document.createElement('label');
+    lbl.className = 'insumo-field-label';
+    lbl.textContent = labelText;
+
+    var inputWrap = document.createElement('div');
+    inputWrap.className = 'input-wrap';
+
+    if (isMoney) {
+      var prefix = document.createElement('span');
+      prefix.className = 'input-prefix';
+      prefix.textContent = '$';
+      inputWrap.appendChild(prefix);
+    }
+
+    var inp = document.createElement('input');
+    inp.type = 'text';
+    inp.inputMode = 'decimal';
+    inp.className = 'input' + (isMoney ? ' has-prefix' : '');
+    inp.placeholder = placeholder;
+    inp.value = value;
+    if (inputId) inp.id = inputId;
+
+    var dotHint = document.createElement('span');
+    dotHint.className = 'field-hint hidden';
+    dotHint.textContent = 'Usá coma para decimales (ej: 1,5)';
+
+    inp.addEventListener('input', function () {
+      if (!isMoney) {
+        dotHint.classList.toggle('hidden', !Calc.hasAmbiguousQtyDot(inp.value));
+      }
+      onChange(inp.value);
+    });
+
+    inputWrap.appendChild(inp);
+    wrap.appendChild(lbl);
+    wrap.appendChild(inputWrap);
+    if (!isMoney) wrap.appendChild(dotHint);
+    return wrap;
+  }
+
+  function renderAutocompleteDropdown(idx, rawQuery, dropdown) {
+    var catalog = Calc.deriveInsumoCatalog(state.products);
+    var q = Calc.normalizeSearchText(rawQuery);
+    if (!q || catalog.length === 0) {
+      dropdown.classList.add('hidden');
+      dropdown.textContent = '';
+      return;
+    }
+
+    var matches = catalog.filter(function (entry) {
+      return entry.searchKey.indexOf(q) !== -1;
+    }).sort(function (a, b) {
+      var aStarts = a.searchKey.indexOf(q) === 0 ? 0 : 1;
+      var bStarts = b.searchKey.indexOf(q) === 0 ? 0 : 1;
+      return aStarts - bStarts;
+    }).slice(0, 6);
+
+    // Si ya escribio exactamente el unico resultado sin diferencias, ocultar si coincide todo
+    if (matches.length === 0 || (matches.length === 1 && Calc.normalizeInsumoKey(rawQuery) === matches[0].key)) {
+      dropdown.classList.add('hidden');
+      dropdown.textContent = '';
+      return;
+    }
+
+    dropdown.textContent = '';
+    matches.forEach(function (entry) {
+      var itemBtn = document.createElement('button');
+      itemBtn.type = 'button';
+      itemBtn.className = 'ac-item';
+
+      var nameSpan = document.createElement('span');
+      nameSpan.className = 'ac-name';
+      nameSpan.textContent = entry.nombre;
+
+      var metaSpan = document.createElement('span');
+      metaSpan.className = 'ac-meta';
+      if (entry.modo === 'paquete') {
+        metaSpan.textContent = Calc.formatMoney(entry.precioCompra) + ' / ' + Calc.formatNumber(entry.traeCantidad) + ' ' + entry.unidadMedida;
+      } else if (entry.modo === 'lote') {
+        metaSpan.textContent = 'Lote ' + Calc.formatMoney(entry.precioCompra);
+      } else {
+        metaSpan.textContent = Calc.formatMoney(entry.precioCompra) + ' c/u';
+      }
+
+      itemBtn.appendChild(nameSpan);
+      itemBtn.appendChild(metaSpan);
+
+      itemBtn.addEventListener('mousedown', function (ev) {
+        ev.preventDefault();
+        applyCatalogSelection(idx, entry);
+      });
+      itemBtn.addEventListener('click', function () {
+        applyCatalogSelection(idx, entry);
+      });
+
+      dropdown.appendChild(itemBtn);
+    });
+
+    dropdown.classList.remove('hidden');
+  }
+
+  function applyCatalogSelection(idx, entry) {
+    var ins = state.draft.insumos[idx];
+    if (!ins) return;
+    ins.nombre = entry.nombre;
+    ins.modo = entry.modo;
+    ins.precioCompra = Calc.formatEditableNum(entry.precioCompra);
+    ins.traeCantidad = entry.modo === 'paquete' ? Calc.formatEditableNum(entry.traeCantidad) : '';
+    ins.unidadMedida = entry.unidadMedida || 'g';
+    ins.usaCantidad = entry.modo === 'paquete' ? '' : (Calc.formatEditableNum(entry.usaCantidad) || '1');
+
+    renderInsumosList();
+    updateEditorCalculations();
+
+    if (entry.modo === 'paquete') {
+      var usaEl = document.getElementById('ins_usa_' + idx);
+      if (usaEl) usaEl.focus();
+    }
+  }
+
+  function removeInsumoAt(idx) {
+    if (state.draft.insumos.length <= 1) {
+      state.draft.insumos[0] = createEmptyInsumo();
+    } else {
+      state.draft.insumos.splice(idx, 1);
+    }
+    renderInsumosList();
+    updateEditorCalculations();
+  }
+
+  function updateInsumoFooter(idx) {
+    var ins = state.draft.insumos[idx];
+    if (!ins) return;
+    var lote = Math.max(1, Calc.parseNum(state.draft.cantidadLote, 'qty') || 1);
+    var unitCost = Calc.calcInsumoUnitCost(ins, lote);
+
+    var costEl = document.getElementById('ins_cost_' + idx);
+    var extraEl = document.getElementById('ins_extra_' + idx);
+    if (costEl) {
+      costEl.textContent = 'Aporta c/u: ' + Calc.formatMoney(unitCost, true);
+    }
+    if (extraEl) {
+      if (ins.modo === 'paquete') {
+        var rinde = Calc.calcInsumoYield(ins);
+        extraEl.textContent = rinde && rinde > 0
+          ? '1 paquete rinde ' + rinde + ' productos'
+          : 'Completá cuánto trae y cuánto usás';
+      } else if (ins.modo === 'lote') {
+        extraEl.textContent = 'Dividido en ' + Calc.formatNumber(lote) + ' u. del lote';
+      } else {
+        extraEl.textContent = 'Costo fijo por producto';
+      }
+    }
+  }
+
+  function updateEditorCalculations() {
+    var numericProd = draftToNumericProduct(state.draft);
+    var m = Calc.computeProductMetrics(numericProd);
+
+    // Actualizar footers de insumos tipo lote por si cambio cantidadLote
+    for (var i = 0; i < state.draft.insumos.length; i++) {
+      if (state.draft.insumos[i].modo === 'lote') updateInsumoFooter(i);
+    }
+
+    document.getElementById('editorUnitCostBadge').textContent = 'Costo c/u: ' + Calc.formatMoney(m.costoUnitario, true);
+    document.getElementById('wholePacksToggleBox').classList.toggle('hidden', !m.hasPaquete);
+
+    // Sugerencia de rendimiento limitante
+    var yieldBox = document.getElementById('yieldSuggestionBox');
+    if (m.limitingYield && m.limitingYield >= 1) {
+      yieldBox.classList.remove('hidden');
+      document.getElementById('yieldSuggestionText').textContent =
+        'Un paquete de "' + m.limitingName + '" rinde para ' + m.limitingYield + ' productos.';
+      document.getElementById('btnApplyYield').textContent = 'Usar ' + m.limitingYield + ' u.';
+      document.getElementById('btnApplyYield').dataset.yield = String(m.limitingYield);
+    } else {
+      yieldBox.classList.add('hidden');
+    }
+
+    // Tira resumen movil
+    document.getElementById('stripCost').textContent = Calc.formatMoney(m.costoUnitario, true);
+    document.getElementById('stripPrice').textContent = m.precioVenta > 0 ? Calc.formatMoney(m.precioVenta) : '—';
+    document.getElementById('stripBreakeven').textContent = m.valid
+      ? (m.beUnidades > m.cantidad ? 'No cubre' : '#' + m.desdeProducto)
+      : '—';
+
+    // Chips de precios sugeridos
+    var sugWrap = document.getElementById('suggestedPricesWrap');
+    var sugRow = document.getElementById('suggestedPricesRow');
+    sugRow.textContent = '';
+    var suggestions = Calc.buildSuggestedPrices(m.costoUnitario);
+    if (suggestions.length > 0) {
+      sugWrap.classList.remove('hidden');
+      suggestions.forEach(function (sug) {
+        var chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'chip-price' + (Math.abs(m.precioVenta - sug.price) < 0.01 ? ' active' : '');
+        chip.textContent = sug.label + ' · ' + Calc.formatMoney(sug.price);
+        chip.addEventListener('click', function () {
+          state.draft.precioVenta = Calc.formatEditableNum(sug.price);
+          document.getElementById('prodSellPrice').value = state.draft.precioVenta;
+          updateEditorCalculations();
+        });
+        sugRow.appendChild(chip);
+      });
+    } else {
+      sugWrap.classList.add('hidden');
+    }
+
+    renderResultsPanel(m);
+  }
+
+  function renderResultsPanel(m) {
+    var container = document.getElementById('resultsContainer');
+    container.textContent = '';
+
+    if (!m.valid) {
+      var empty = document.createElement('div');
+      empty.className = 'empty-results';
+      empty.textContent = m.hasCosts
+        ? 'Elegí un precio sugerido o escribí tu precio de venta para ver desde qué unidad empezás a ganar.'
+        : 'Cargá al menos un insumo con su costo y elegí un precio de venta.';
+      container.appendChild(empty);
+      return;
+    }
+
+    if (m.precioVenta <= m.costoUnitario) {
+      var alertEl = document.createElement('div');
+      alertEl.className = 'alert-box alert-danger';
+      var diff = m.costoUnitario - m.precioVenta;
+      alertEl.textContent = diff === 0
+        ? 'Estás vendiendo justo al costo (' + Calc.formatMoney(m.costoUnitario, true) + '). No deja ganancia.'
+        : '¡Cuidado! El precio (' + Calc.formatMoney(m.precioVenta) + ') es menor al costo por unidad (' + Calc.formatMoney(m.costoUnitario, true) + '). Estás perdiendo ' + Calc.formatMoney(diff, true) + ' por producto.';
+      container.appendChild(alertEl);
+    }
+
+    // Tarjeta Punto de Equilibrio
+    var beCard = document.createElement('div');
+    var costPct = 0;
+    var profitPct = 0;
+    var headlineText = '';
+    var legendLeft = '';
+    var legendRight = '';
+
+    if (m.precioVenta <= m.costoUnitario) {
+      beCard.className = 'breakeven-card is-danger';
+      costPct = 100;
+      headlineText = 'Con este precio no se recupera la inversión porque cada producto se vende sin ganancia.';
+      legendLeft = 'Costo mayor o igual al precio';
+    } else if (m.beUnidades > m.cantidad) {
+      beCard.className = 'breakeven-card is-danger';
+      costPct = 100;
+      var faltante = m.inversionTotal - m.recaudacionTotal;
+      var pctRec = Math.min(100, Math.round((m.recaudacionTotal / m.inversionTotal) * 100));
+      headlineText = 'Con este lote de ' + Calc.formatNumber(m.cantidad) + ' u. no alcanzás a recuperar toda la inversión de ' + Calc.formatMoney(m.inversionTotal) + '. Necesitarías vender ' + m.beUnidades + ' u. (faltan ' + Calc.formatMoney(faltante) + ').';
+      legendLeft = 'Recuperás el ' + pctRec + '% con este lote';
+    } else if (m.beUnidades === Math.floor(m.cantidad)) {
+      beCard.className = 'breakeven-card is-warning';
+      costPct = 100;
+      headlineText = 'Vendiendo los ' + m.beUnidades + ' productos del lote recuperás toda la inversión' +
+        (m.gananciaNetaLote > 0 ? ' y te quedan ' + Calc.formatMoney(m.gananciaNetaLote) + ' de ganancia.' : '.');
+      legendLeft = 'Recuperación: ' + m.beUnidades + ' u. (100% del lote)';
+    } else {
+      beCard.className = 'breakeven-card';
+      var uGan = Math.max(0, m.cantidad - m.beUnidades);
+      costPct = Math.min(100, Math.max(4, (m.beUnidades / m.cantidad) * 100));
+      profitPct = Math.max(0, 100 - costPct);
+      headlineText = 'Vendiendo ' + m.beUnidades + (m.beUnidades === 1 ? ' producto' : ' productos') +
+        ' recuperás toda la inversión. ¡Desde el producto #' + m.desdeProducto + ' ya es ganancia pura!';
+      legendLeft = 'Costos: ' + m.beUnidades + ' u.';
+      legendRight = 'Ganancia pura: ' + Calc.formatNumber(uGan) + ' u.';
+    }
+
+    var eye = document.createElement('div');
+    eye.className = 'be-eyebrow';
+    var eyeL = document.createElement('span');
+    eyeL.textContent = 'Punto de equilibrio';
+    var eyeR = document.createElement('span');
+    eyeR.textContent = 'Exacto: ' + Calc.formatNumber(m.beExacto, 1) + ' u.';
+    eye.appendChild(eyeL);
+    eye.appendChild(eyeR);
+
+    var headP = document.createElement('p');
+    headP.className = 'be-headline';
+    headP.textContent = headlineText;
+
+    var track = document.createElement('div');
+    track.className = 'progress-track';
+    var barCost = document.createElement('div');
+    barCost.className = 'progress-cost' + (beCard.classList.contains('is-danger') ? ' is-danger' : '');
+    barCost.style.width = costPct.toFixed(1) + '%';
+    var barProfit = document.createElement('div');
+    barProfit.className = 'progress-profit';
+    barProfit.style.width = profitPct.toFixed(1) + '%';
+    track.appendChild(barCost);
+    track.appendChild(barProfit);
+
+    var legend = document.createElement('div');
+    legend.className = 'progress-legend';
+    var leg1 = document.createElement('span');
+    leg1.textContent = legendLeft;
+    legend.appendChild(leg1);
+    if (legendRight) {
+      var leg2 = document.createElement('span');
+      leg2.textContent = legendRight;
+      legend.appendChild(leg2);
+    }
+
+    beCard.appendChild(eye);
+    beCard.appendChild(headP);
+    beCard.appendChild(track);
+    beCard.appendChild(legend);
+    container.appendChild(beCard);
+
+    // Grilla de 4 metricas
+    var metricsGrid = document.createElement('div');
+    metricsGrid.className = 'metrics-grid';
+
+    metricsGrid.appendChild(buildMetricBox(
+      'Costo por unidad',
+      Calc.formatMoney(m.costoUnitario, true),
+      m.sobranteMaterialValor > 1 ? 'Sobra material por ' + Calc.formatMoney(m.sobranteMaterialValor) : 'Sobre ' + Calc.formatNumber(m.cantidad) + ' u.',
+      ''
+    ));
+
+    metricsGrid.appendChild(buildMetricBox(
+      'Ganancia por unidad',
+      (m.gananciaUnitaria > 0 ? '+' : '') + Calc.formatMoney(m.gananciaUnitaria, true),
+      Calc.formatNumber(m.pctSobreCosto, 0) + '% sobre costo',
+      m.gananciaUnitaria > 0 ? 'is-profit' : (m.gananciaUnitaria < 0 ? 'is-loss' : '')
+    ));
+
+    metricsGrid.appendChild(buildMetricBox(
+      'Inversión total del lote',
+      Calc.formatMoney(m.inversionTotal),
+      m.paquetesInfo.length > 0 && m.paquetesEnteros ? 'Incluye ' + m.paquetesInfo.join(' + ') : 'Costo total del lote',
+      ''
+    ));
+
+    metricsGrid.appendChild(buildMetricBox(
+      'Ganancia neta del lote',
+      (m.gananciaNetaLote > 0 ? '+' : '') + Calc.formatMoney(m.gananciaNetaLote),
+      'Recaudación: ' + Calc.formatMoney(m.recaudacionTotal),
+      m.gananciaNetaLote > 0 ? 'is-profit' : (m.gananciaNetaLote < 0 ? 'is-loss' : '')
+    ));
+
+    container.appendChild(metricsGrid);
+
+    // Tabla "Proba otros precios"
+    var comparisons = Calc.buildPriceComparisons(m);
+    var tableTitle = document.createElement('h4');
+    tableTitle.className = 'field-label';
+    tableTitle.textContent = 'Probá otros precios (tocá una fila)';
+    container.appendChild(tableTitle);
+
+    var tableWrap = document.createElement('div');
+    tableWrap.className = 'table-wrap';
+    var table = document.createElement('table');
+    table.className = 'compare-table';
+
+    var thead = document.createElement('thead');
+    var hr = document.createElement('tr');
+    ['Precio', 'Ganás c/u', 'Recuperás', 'Ganancia lote'].forEach(function (col) {
+      var th = document.createElement('th');
+      th.textContent = col;
+      hr.appendChild(th);
+    });
+    thead.appendChild(hr);
+    table.appendChild(thead);
+
+    var tbody = document.createElement('tbody');
+    comparisons.forEach(function (row) {
+      var tr = document.createElement('tr');
+      if (row.isCurrent) tr.className = 'row-current';
+      tr.addEventListener('click', function () {
+        state.draft.precioVenta = Calc.formatEditableNum(row.price);
+        document.getElementById('prodSellPrice').value = state.draft.precioVenta;
+        updateEditorCalculations();
+        showToast('Probando precio: ' + Calc.formatMoney(row.price));
+      });
+
+      var tdPrice = document.createElement('td');
+      tdPrice.textContent = Calc.formatMoney(row.price) + (row.isCurrent ? ' (Actual)' : '');
+
+      var tdGain = document.createElement('td');
+      tdGain.className = row.gainUnit > 0 ? 'text-green' : (row.gainUnit < 0 ? 'text-red' : '');
+      tdGain.textContent = (row.gainUnit > 0 ? '+' : '') + Calc.formatMoney(row.gainUnit);
+
+      var tdBe = document.createElement('td');
+      tdBe.textContent = row.beUnits > m.cantidad ? row.beUnits + ' u. (!)' : row.beUnits + ' u.';
+
+      var tdBatch = document.createElement('td');
+      tdBatch.className = row.batchProfit > 0 ? 'text-green' : (row.batchProfit < 0 ? 'text-red' : '');
+      tdBatch.textContent = (row.batchProfit > 0 ? '+' : '') + Calc.formatMoney(row.batchProfit);
+
+      tr.appendChild(tdPrice);
+      tr.appendChild(tdGain);
+      tr.appendChild(tdBe);
+      tr.appendChild(tdBatch);
+      tbody.appendChild(tr);
+    });
+
+    table.appendChild(tbody);
+    tableWrap.appendChild(table);
+    container.appendChild(tableWrap);
+  }
+
+  function buildMetricBox(label, val, sub, extraClass) {
+    var box = document.createElement('div');
+    box.className = 'metric-card' + (extraClass ? ' ' + extraClass : '');
+    var l = document.createElement('span');
+    l.className = 'metric-label';
+    l.textContent = label;
+    var v = document.createElement('span');
+    v.className = 'metric-value';
+    v.textContent = val;
+    var s = document.createElement('span');
+    s.className = 'metric-sub';
+    s.textContent = sub;
+    box.appendChild(l);
+    box.appendChild(v);
+    box.appendChild(s);
+    return box;
+  }
+
+  /* ========================================================================
+     Guardar, Propagar Insumos, Duplicar y Eliminar con Deshacer
+     ======================================================================== */
+  function saveCurrentProduct(returnHomeAfter) {
+    var numericProd = draftToNumericProduct(state.draft);
+    if (!numericProd.nombre) {
+      showToast('Ponele un nombre al producto antes de guardar.');
+      document.getElementById('prodName').focus();
+      return false;
+    }
+
+    var metrics = Calc.computeProductMetrics(numericProd);
+    if (!metrics.hasCosts) {
+      showToast('Cargá al menos un insumo con su precio.');
+      return false;
+    }
+
+    var cascade = Calc.findCascadeAffectedProducts(state.products, numericProd);
+    if (cascade.changes.length > 0) {
+      state.pendingCascade = {
+        numericProd: numericProd,
+        cascade: cascade,
+        returnHomeAfter: Boolean(returnHomeAfter)
+      };
+      openCascadeModal(cascade);
+      return false;
+    }
+
+    commitProductSave(numericProd, [], returnHomeAfter);
+    return true;
+  }
+
+  function commitProductSave(numericProd, cascadeChanges, returnHomeAfter) {
+    var nowIso = new Date().toISOString();
+    var existingIdx = state.products.findIndex(function (p) { return p.id === numericProd.id; });
+    var baseRev = existingIdx >= 0 ? (state.products[existingIdx].rev || 0) : 0;
+
+    var record = {
+      id: numericProd.id,
+      rev: baseRev,
+      baseRev: baseRev,
+      dirty: true,
+      deleted: false,
+      clientMutationId: newUid(),
+      updatedAt: nowIso,
+      nombre: numericProd.nombre,
+      cantidadLote: numericProd.cantidadLote,
+      precioVenta: numericProd.precioVenta,
+      paquetesEnteros: numericProd.paquetesEnteros,
+      insumos: numericProd.insumos
+    };
+
+    if (existingIdx >= 0) {
+      state.products[existingIdx] = record;
+    } else {
+      state.products.unshift(record);
+    }
+
+    // Si el usuario eligio propagar el nuevo costo del insumo a otros productos
+    if (Array.isArray(cascadeChanges) && cascadeChanges.length > 0) {
+      state.products.forEach(function (p) {
+        if (!p || p.deleted || p.id === record.id) return;
+        var changedThisProd = false;
+        (p.insumos || []).forEach(function (oIns) {
+          cascadeChanges.forEach(function (ch) {
+            if (
+              Calc.normalizeInsumoKey(oIns.nombre) === ch.key &&
+              oIns.modo === ch.modo &&
+              (ch.modo !== 'paquete' || String(oIns.unidadMedida || 'g') === ch.unidadMedida)
+            ) {
+              oIns.precioCompra = ch.precioCompra;
+              if (ch.modo === 'paquete') oIns.traeCantidad = ch.traeCantidad;
+              changedThisProd = true;
+            }
+          });
+        });
+        if (changedThisProd) {
+          p.baseRev = p.rev || 0;
+          p.dirty = true;
+          p.clientMutationId = newUid();
+          p.updatedAt = nowIso;
+        }
+      });
+    }
+
+    saveLocalProducts();
+    state.editorMode = 'edit';
+    state.editingId = record.id;
+    state.initialDraftJson = serializeDraftSnapshot(state.draft);
+    scheduleSync(true);
+
+    showToast('"' + record.nombre + '" guardado', { type: 'success' });
+    if (returnHomeAfter) {
+      showHomeScreen(false);
+    } else {
+      document.getElementById('editorTitle').textContent = 'Editar producto';
+      document.getElementById('btnSaveProduct').textContent = 'Guardar cambios';
+      document.getElementById('btnDuplicateNew').classList.remove('hidden');
+      document.getElementById('btnResetOrDelete').textContent = 'Eliminar producto';
+    }
+  }
+
+  function duplicateAsNewFromEditor() {
+    var cloned = JSON.parse(JSON.stringify(state.draft));
+    cloned.id = newUid();
+    cloned.nombre = (cloned.nombre ? cloned.nombre + ' (copia)' : '');
+    cloned.insumos = cloned.insumos.map(function (ins) {
+      ins.id = newUid();
+      return ins;
+    });
+    state.editorMode = 'new';
+    state.editingId = null;
+    state.draft = cloned;
+    state.initialDraftJson = '';
+    document.getElementById('editorTitle').textContent = 'Nuevo producto';
+    document.getElementById('btnSaveProduct').textContent = 'Guardar producto';
+    document.getElementById('btnDuplicateNew').classList.add('hidden');
+    document.getElementById('btnResetOrDelete').textContent = 'Limpiar';
+    document.getElementById('prodName').value = cloned.nombre;
+    renderInsumosList();
+    updateEditorCalculations();
+    showToast('Copia lista para editar y guardar como producto nuevo');
+  }
+
+  function handleResetOrDelete() {
+    if (state.editorMode === 'new') {
+      state.draft = createEmptyDraft();
+      document.getElementById('prodName').value = '';
+      document.getElementById('prodBatchQty').value = '1';
+      document.getElementById('prodSellPrice').value = '';
+      document.getElementById('prodWholePacks').checked = true;
+      renderInsumosList();
+      updateEditorCalculations();
+      showToast('Formulario limpio');
+      return;
+    }
+
+    var idx = state.products.findIndex(function (p) { return p.id === state.editingId && !p.deleted; });
+    if (idx === -1) return;
+    var snapshot = JSON.parse(JSON.stringify(state.products[idx]));
+
+    state.products[idx].deleted = true;
+    state.products[idx].dirty = true;
+    state.products[idx].baseRev = state.products[idx].rev || 0;
+    state.products[idx].clientMutationId = newUid();
+    state.products[idx].updatedAt = new Date().toISOString();
+    saveLocalProducts();
+    scheduleSync(true);
+
+    showHomeScreen(false);
+    showToast('Eliminaste "' + snapshot.nombre + '"', {
+      onUndo: function () {
+        var restoreIdx = state.products.findIndex(function (p) { return p.id === snapshot.id; });
+        if (restoreIdx >= 0) {
+          state.products[restoreIdx].deleted = false;
+          state.products[restoreIdx].dirty = true;
+          state.products[restoreIdx].clientMutationId = newUid();
+          state.products[restoreIdx].updatedAt = new Date().toISOString();
+          saveLocalProducts();
+          scheduleSync(true);
+          renderHome();
+          showToast('Producto restaurado', { type: 'success' });
+        }
+      }
+    });
+  }
+
+  function copyWhatsAppSummary() {
+    var numericProd = draftToNumericProduct(state.draft);
+    var m = Calc.computeProductMetrics(numericProd);
+    if (!m.valid) {
+      showToast('Completá los costos y el precio de venta para copiar.');
+      return;
+    }
+
+    var eqLine = m.precioVenta <= m.costoUnitario
+      ? '⚠️ El precio no cubre el costo por unidad.'
+      : (m.beUnidades > m.cantidad
+        ? '⚠️ Con ' + Calc.formatNumber(m.cantidad) + ' u. no se cubre la inversión.'
+        : '🎯 Recuperás inversión vendiendo ' + m.beUnidades + ' u. ¡Desde la #' + m.desdeProducto + ' es ganancia pura!');
+
+    var text = [
+      '📋 *' + (numericProd.nombre || 'Presupuesto') + '*',
+      '📦 Lote: ' + Calc.formatNumber(m.cantidad) + ' productos',
+      '💸 Inversión total: ' + Calc.formatMoney(m.inversionTotal),
+      '🏷️ Costo c/u: ' + Calc.formatMoney(m.costoUnitario, true),
+      '💰 Precio de venta: ' + Calc.formatMoney(m.precioVenta),
+      '📈 Ganancia c/u: ' + Calc.formatMoney(m.gananciaUnitaria, true) + ' (' + Calc.formatNumber(m.pctSobreCosto, 0) + '% sobre costo)',
+      eqLine,
+      '✅ Ganancia neta del lote: ' + Calc.formatMoney(m.gananciaNetaLote)
+    ].join('\n');
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        showToast('Resumen copiado para WhatsApp', { type: 'success' });
+      }).catch(function () {
+        fallbackCopy(text);
+      });
+    } else {
+      fallbackCopy(text);
+    }
+  }
+
+  function fallbackCopy(text) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      showToast(ok ? 'Resumen copiado para WhatsApp' : 'No se pudo copiar.', ok ? { type: 'success' } : {});
+    } catch (e) {
+      showToast('No se pudo copiar al portapapeles.');
+    }
+  }
+
+  /* ========================================================================
+     Modales (PIN, Propagacion, Salir sin Guardar)
+     ======================================================================== */
+  function openPinModal(optionalMessage) {
+    var modal = document.getElementById('modalPin');
+    var errEl = document.getElementById('modalPinError');
+    var srvEl = document.getElementById('modalPinServerAlert');
+    errEl.classList.add('hidden');
+    srvEl.classList.add('hidden');
+
+    if (optionalMessage && optionalMessage.indexOf('APP_PIN') !== -1) {
+      srvEl.textContent = 'Paso único en Google Apps Script: abrí Configuración del proyecto → Propiedades de script y creá la propiedad APP_PIN (mínimo 4 caracteres). Luego volvé a intentar.';
+      srvEl.classList.remove('hidden');
+    } else if (optionalMessage) {
+      errEl.textContent = optionalMessage;
+      errEl.classList.remove('hidden');
+    }
+
+    document.getElementById('inputPin').value = '';
+    modal.classList.remove('hidden');
+    nav.push('modalPin', function () { modal.classList.add('hidden'); });
+    setTimeout(function () { document.getElementById('inputPin').focus(); }, 60);
+  }
+
+  async function submitPin() {
+    var pin = document.getElementById('inputPin').value.trim();
+    var errEl = document.getElementById('modalPinError');
+    var srvEl = document.getElementById('modalPinServerAlert');
+    if (pin.length < 4) {
+      errEl.textContent = 'Ingresá al menos 4 caracteres.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    var btn = document.getElementById('btnPinSubmit');
+    btn.disabled = true;
+    btn.textContent = 'Conectando...';
+    errEl.classList.add('hidden');
+    srvEl.classList.add('hidden');
+
+    var resp = await postGas({ action: 'auth', pin: pin });
+    btn.disabled = false;
+    btn.textContent = 'Conectar';
+
+    if (resp && resp.ok && resp.deviceToken) {
+      state.deviceToken = resp.deviceToken;
+      state.localOnly = false;
+      writeStorage(KEY_TOKEN, resp.deviceToken);
+      writeStorage(KEY_LOCAL_ONLY, '0');
+      state.serverRev = resp.serverRev || 0;
+
+      var hasDirty = state.products.some(function (p) { return p && p.dirty; });
+      if (hasDirty) {
+        // Primero bajar sin pisar los borradores locales sucios y luego sincronizarlos
+        var dirtyMap = {};
+        state.products.forEach(function (p) { if (p && p.dirty) dirtyMap[p.id] = true; });
+        mergeServerProducts(Array.isArray(resp.products) ? resp.products : [], dirtyMap);
+        document.getElementById('modalPin').classList.add('hidden');
+        nav.popTopViaUi();
+        renderHome();
+        scheduleSync(true);
+      } else {
+        mergeServerProducts(Array.isArray(resp.products) ? resp.products : [], {});
+        document.getElementById('modalPin').classList.add('hidden');
+        nav.popTopViaUi();
+        setSyncPill('ok', 'Sincronizado');
+        renderHome();
+      }
+      showToast('Planilla conectada', { type: 'success' });
+      return;
+    }
+
+    if (resp && resp.code === 'SERVER_PIN_NOT_CONFIGURED') {
+      srvEl.textContent = 'Falta configurar APP_PIN en Google Apps Script (Configuración del proyecto → Propiedades de script → APP_PIN).';
+      srvEl.classList.remove('hidden');
+      return;
+    }
+
+    errEl.textContent = (resp && resp.message) || 'No se pudo conectar.';
+    errEl.classList.remove('hidden');
+  }
+
+  function openCascadeModal(cascade) {
+    var modal = document.getElementById('modalCascade');
+    var desc = document.getElementById('modalCascadeDesc');
+    var list = document.getElementById('modalCascadeList');
+    desc.textContent = 'También usás este insumo en ' + cascade.affectedProductNames.join(', ') + '. ¿Qué querés hacer?';
+    list.textContent = '';
+
+    cascade.changes.forEach(function (ch) {
+      var row = document.createElement('div');
+      var detail = ch.modo === 'paquete'
+        ? Calc.formatMoney(ch.precioCompra) + ' / ' + Calc.formatNumber(ch.traeCantidad) + ' ' + ch.unidadMedida
+        : Calc.formatMoney(ch.precioCompra) + ' c/u';
+      row.textContent = ch.nombre + ' → ' + detail + ' (en ' + ch.affectedCount + (ch.affectedCount === 1 ? ' producto más)' : ' productos más)');
+      list.appendChild(row);
+    });
+
+    modal.classList.remove('hidden');
+    nav.push('modalCascade', function () {
+      state.pendingCascade = null;
+      modal.classList.add('hidden');
+    });
+  }
+
+  function openUnsavedModal() {
+    var modal = document.getElementById('modalUnsaved');
+    modal.classList.remove('hidden');
+    nav.push('modalUnsaved', function () {
+      modal.classList.add('hidden');
+    });
+  }
+
+  /* ========================================================================
+     Inicializacion y Listeners
+     ======================================================================== */
+  function bindEvents() {
+    document.getElementById('btnNewTop').addEventListener('click', function () {
+      openNewEditor();
+    });
+
+    document.getElementById('homeSearchInput').addEventListener('input', function (e) {
+      state.searchQuery = e.target.value;
+      renderHome();
+    });
+
+    document.getElementById('btnSyncPill').addEventListener('click', function () {
+      if (!state.deviceToken) {
+        openPinModal();
+      } else {
+        runSync();
+      }
+    });
+
+    document.getElementById('btnEditorBack').addEventListener('click', function () {
+      if (isDraftDirty()) {
+        openUnsavedModal();
+      } else {
+        showHomeScreen(false);
+      }
+    });
+
+    document.getElementById('btnEditorSaveTop').addEventListener('click', function () {
+      saveCurrentProduct(false);
+    });
+
+    document.getElementById('btnSaveProduct').addEventListener('click', function () {
+      saveCurrentProduct(false);
+    });
+
+    document.getElementById('btnDuplicateNew').addEventListener('click', function () {
+      duplicateAsNewFromEditor();
+    });
+
+    document.getElementById('btnCopyWhatsApp').addEventListener('click', function () {
+      copyWhatsAppSummary();
+    });
+
+    document.getElementById('btnResetOrDelete').addEventListener('click', function () {
+      handleResetOrDelete();
+    });
+
+    document.getElementById('btnAddInsumo').addEventListener('click', function () {
+      state.draft.insumos.push(createEmptyInsumo());
+      renderInsumosList();
+      updateEditorCalculations();
+    });
+
+    document.getElementById('prodName').addEventListener('input', function (e) {
+      state.draft.nombre = e.target.value;
+    });
+
+    document.getElementById('prodBatchQty').addEventListener('input', function (e) {
+      state.draft.cantidadLote = e.target.value;
+      document.getElementById('prodBatchDotHint').classList.toggle('hidden', !Calc.hasAmbiguousQtyDot(e.target.value));
+      updateEditorCalculations();
+    });
+
+    document.getElementById('btnApplyYield').addEventListener('click', function (e) {
+      var val = e.currentTarget.dataset.yield;
+      if (!val) return;
+      state.draft.cantidadLote = val;
+      document.getElementById('prodBatchQty').value = val;
+      updateEditorCalculations();
+      showToast('Lote ajustado a ' + val + ' unidades');
+    });
+
+    document.getElementById('prodWholePacks').addEventListener('change', function (e) {
+      state.draft.paquetesEnteros = e.target.checked;
+      updateEditorCalculations();
+    });
+
+    document.getElementById('prodSellPrice').addEventListener('input', function (e) {
+      state.draft.precioVenta = e.target.value;
+      updateEditorCalculations();
+    });
+
+    // Modal PIN
+    document.getElementById('btnPinSubmit').addEventListener('click', submitPin);
+    document.getElementById('inputPin').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') submitPin();
+    });
+    document.getElementById('btnPinCancel').addEventListener('click', function () {
+      state.localOnly = true;
+      writeStorage(KEY_LOCAL_ONLY, '1');
+      document.getElementById('modalPin').classList.add('hidden');
+      nav.popTopViaUi();
+      setSyncPill('offline', 'Modo local en este celu');
+    });
+
+    // Modal Propagacion
+    document.getElementById('btnCascadeAll').addEventListener('click', function () {
+      var pending = state.pendingCascade;
+      state.pendingCascade = null;
+      document.getElementById('modalCascade').classList.add('hidden');
+      nav.popTopViaUi();
+      if (pending) {
+        commitProductSave(pending.numericProd, pending.cascade.changes, pending.returnHomeAfter);
+      }
+    });
+
+    document.getElementById('btnCascadeOnlyThis').addEventListener('click', function () {
+      var pending = state.pendingCascade;
+      state.pendingCascade = null;
+      document.getElementById('modalCascade').classList.add('hidden');
+      nav.popTopViaUi();
+      if (pending) {
+        commitProductSave(pending.numericProd, [], pending.returnHomeAfter);
+      }
+    });
+
+    // Modal Unsaved
+    document.getElementById('btnUnsavedSave').addEventListener('click', function () {
+      document.getElementById('modalUnsaved').classList.add('hidden');
+      nav.popTopViaUi();
+      saveCurrentProduct(true);
+    });
+    document.getElementById('btnUnsavedDiscard').addEventListener('click', function () {
+      document.getElementById('modalUnsaved').classList.add('hidden');
+      nav.popTopViaUi();
+      state.initialDraftJson = serializeDraftSnapshot(state.draft);
+      showHomeScreen(false);
+    });
+    document.getElementById('btnUnsavedStay').addEventListener('click', function () {
+      document.getElementById('modalUnsaved').classList.add('hidden');
+      nav.popTopViaUi();
+    });
+  }
+
+  function registerServiceWorker() {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(function () {});
+    }
+    if (navigator.storage && navigator.storage.persist) {
+      navigator.storage.persist().catch(function () {});
+    }
+  }
+
+  function init() {
+    loadLocalState();
+    bindEvents();
+    nav.init();
+    registerServiceWorker();
+    renderHome();
+
+    if (state.deviceToken) {
+      runSync();
+    } else if (!state.localOnly) {
+      setSyncPill('auth', 'Conectar planilla');
+      openPinModal();
+    } else {
+      setSyncPill('offline', 'Modo local en este celu');
+    }
+  }
+
+  window.addEventListener('DOMContentLoaded', init);
+}());

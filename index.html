@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="es-AR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#6d28d9">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; object-src 'none'; base-uri 'self'; form-action 'none';">
+  <title>Presupuesto Amorcito</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- ==================== VISTA 1: MIS PRODUCTOS ==================== -->
+    <section id="viewHome" class="view">
+      <header class="top-bar">
+        <div class="brand-block">
+          <h1 class="brand-title">Presupuesto Amorcito</h1>
+          <button type="button" id="btnSyncPill" class="sync-pill" aria-live="polite">
+            <span class="sync-dot"></span>
+            <span id="syncPillText">Listo</span>
+          </button>
+        </div>
+        <button type="button" id="btnNewTop" class="btn btn-primary">
+          <span aria-hidden="true">+</span> Nuevo
+        </button>
+      </header>
+
+      <div id="homeSearchWrap" class="search-wrap hidden">
+        <input
+          type="search"
+          id="homeSearchInput"
+          class="input search-input"
+          placeholder="Buscar producto o insumo..."
+          aria-label="Buscar producto o insumo"
+          autocomplete="off"
+        >
+      </div>
+
+      <div id="homeListContainer" class="products-grid"></div>
+    </section>
+
+    <!-- ==================== VISTA 2: CREAR / EDITAR PRODUCTO ==================== -->
+    <section id="viewEditor" class="view hidden">
+      <header class="editor-top-bar">
+        <button type="button" id="btnEditorBack" class="btn btn-outline btn-back" aria-label="Volver a mis productos">
+          ← Volver
+        </button>
+        <h2 id="editorTitle" class="editor-title">Nuevo producto</h2>
+        <button type="button" id="btnEditorSaveTop" class="btn btn-primary btn-sm">
+          Guardar
+        </button>
+      </header>
+
+      <!-- Tira resumen compacta siempre visible al scrollear -->
+      <div id="stickyStrip" class="sticky-strip">
+        <div class="strip-cell">
+          <span class="strip-label">Costo c/u</span>
+          <strong id="stripCost" class="strip-val">$0</strong>
+        </div>
+        <div class="strip-cell">
+          <span class="strip-label">Venta</span>
+          <strong id="stripPrice" class="strip-val">$0</strong>
+        </div>
+        <div class="strip-cell">
+          <span class="strip-label">Ganás desde</span>
+          <strong id="stripBreakeven" class="strip-val">—</strong>
+        </div>
+      </div>
+
+      <div class="editor-grid">
+        <!-- COLUMNA FORMULARIO -->
+        <div class="editor-col-inputs">
+          <!-- Datos básicos del producto -->
+          <div class="card">
+            <div class="field-group">
+              <label class="field-label" for="prodName">Nombre del producto</label>
+              <input
+                type="text"
+                id="prodName"
+                class="input"
+                placeholder="Ej: Velas aromáticas, Cuaderno A5..."
+                autocomplete="off"
+              >
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="prodBatchQty">¿Cuántos productos armás en este lote?</label>
+              <input
+                type="text"
+                inputmode="decimal"
+                id="prodBatchQty"
+                class="input"
+                placeholder="Ej: 24 o 16"
+                autocomplete="off"
+              >
+              <p id="prodBatchDotHint" class="field-hint hidden">
+                Si quisiste poner un decimal (ej. 1,5), usá coma.
+              </p>
+              <div id="yieldSuggestionBox" class="yield-suggestion hidden">
+                <span id="yieldSuggestionText"></span>
+                <button type="button" id="btnApplyYield" class="btn btn-soft btn-sm">Usar rendimiento</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Lista unificada de insumos -->
+          <div class="card">
+            <div class="card-header">
+              <h3 class="card-title">Insumos y gastos</h3>
+              <span id="editorUnitCostBadge" class="pill-badge">Costo c/u: $0</span>
+            </div>
+
+            <div id="insumosList" class="insumos-list"></div>
+
+            <button type="button" id="btnAddInsumo" class="btn btn-dashed">
+              + Agregar insumo o gasto
+            </button>
+
+            <label id="wholePacksToggleBox" class="toggle-box hidden" for="prodWholePacks">
+              <div class="toggle-text">
+                <span class="toggle-title">Contar paquetes enteros en la inversión</span>
+                <span id="wholePacksDesc" class="toggle-desc">
+                  Suma la plata real de los paquetes cerrados que necesitás comprar para armar este lote.
+                </span>
+              </div>
+              <span class="switch">
+                <input type="checkbox" id="prodWholePacks" checked>
+                <span class="slider"></span>
+              </span>
+            </label>
+          </div>
+        </div>
+
+        <!-- COLUMNA PRECIO Y RESULTADOS EN VIVO -->
+        <div class="editor-col-results">
+          <div class="card">
+            <div class="card-header">
+              <h3 class="card-title">Precio de venta y ganancia</h3>
+            </div>
+
+            <div id="suggestedPricesWrap" class="suggested-wrap hidden">
+              <span class="field-label">Precios sugeridos (sobre tu costo)</span>
+              <div id="suggestedPricesRow" class="suggested-chips"></div>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="prodSellPrice">Precio de venta por unidad ($)</label>
+              <div class="input-wrap">
+                <span class="input-prefix">$</span>
+                <input
+                  type="text"
+                  inputmode="decimal"
+                  id="prodSellPrice"
+                  class="input has-prefix input-highlight"
+                  placeholder="Ej: 3000"
+                  autocomplete="off"
+                >
+              </div>
+            </div>
+
+            <div id="resultsContainer"></div>
+
+            <div class="editor-actions">
+              <button type="button" id="btnSaveProduct" class="btn btn-primary btn-lg">
+                Guardar producto
+              </button>
+              <button type="button" id="btnDuplicateNew" class="btn btn-soft hidden">
+                Crear nuevo a partir de este
+              </button>
+              <div class="editor-actions-row">
+                <button type="button" id="btnCopyWhatsApp" class="btn btn-outline">
+                  Copiar resumen
+                </button>
+                <button type="button" id="btnResetOrDelete" class="btn btn-outline-danger">
+                  Limpiar
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ==================== MODALES ==================== -->
+  <!-- Modal: Clave familiar (PIN) -->
+  <div id="modalPin" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modalPinTitle">
+    <div class="modal-card">
+      <h3 id="modalPinTitle" class="modal-title">Conectar con tu planilla</h3>
+      <p id="modalPinDesc" class="modal-desc">
+        Ingresá la clave compartida por única vez para guardar y sincronizar tus productos en Google Sheets.
+      </p>
+      <div id="modalPinServerAlert" class="alert-box alert-amber hidden"></div>
+      <div class="field-group">
+        <label class="field-label" for="inputPin">Clave</label>
+        <input
+          type="password"
+          id="inputPin"
+          class="input"
+          placeholder="Ingresá la clave..."
+          autocomplete="current-password"
+        >
+      </div>
+      <p id="modalPinError" class="form-error hidden"></p>
+      <div class="modal-actions">
+        <button type="button" id="btnPinSubmit" class="btn btn-primary">Conectar</button>
+        <button type="button" id="btnPinCancel" class="btn btn-outline">Usar solo en este celu</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Propagación de cambio de precio en insumos -->
+  <div id="modalCascade" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modalCascadeTitle">
+    <div class="modal-card">
+      <h3 id="modalCascadeTitle" class="modal-title">Cambiaste el costo de un insumo</h3>
+      <p id="modalCascadeDesc" class="modal-desc"></p>
+      <div id="modalCascadeList" class="cascade-list"></div>
+      <p class="modal-note">
+        El precio de venta de tus otros productos no se modifica; solo se actualiza su costo y ganancia.
+      </p>
+      <div class="modal-actions-col">
+        <button type="button" id="btnCascadeAll" class="btn btn-primary">
+          Actualizar en todos los productos
+        </button>
+        <button type="button" id="btnCascadeOnlyThis" class="btn btn-outline">
+          Cambiar solo en este producto
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Confirmar salida con cambios sin guardar -->
+  <div id="modalUnsaved" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modalUnsavedTitle">
+    <div class="modal-card">
+      <h3 id="modalUnsavedTitle" class="modal-title">Tenés cambios sin guardar</h3>
+      <p class="modal-desc">Si volvés ahora, se van a perder los cambios que hiciste en este producto.</p>
+      <div class="modal-actions-col">
+        <button type="button" id="btnUnsavedSave" class="btn btn-primary">Guardar y volver</button>
+        <button type="button" id="btnUnsavedDiscard" class="btn btn-outline-danger">Salir sin guardar</button>
+        <button type="button" id="btnUnsavedStay" class="btn btn-outline">Seguir editando</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toasts no intrusivos -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script src="./calc.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
