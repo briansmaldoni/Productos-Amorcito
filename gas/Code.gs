@@ -442,7 +442,8 @@ function computeSummaryMetrics_(prod) {
       costoUnitario += cu;
       inversionFija += cu * cantidad;
     } else if (m.modo === 'lote') {
-      var cl = toSafeNum_(m.precioCompra, 0);
+      var cantL = toSafeNum_(m.usaCantidad, 1);
+      var cl = toSafeNum_(m.precioCompra, 0) * (cantL > 0 ? cantL : 1);
       costoUnitario += cl / cantidad;
       inversionFija += cl;
     } else if (m.modo === 'paquete') {

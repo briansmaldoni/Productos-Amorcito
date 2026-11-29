@@ -400,13 +400,13 @@ input, select, textarea {
   top: 8px;
   z-index: 30;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
   background: rgba(255, 255, 255, 0.96);
   backdrop-filter: blur(6px);
   border: 1px solid var(--primary-border);
   border-radius: var(--radius-md);
-  padding: 10px 12px;
+  padding: 9px 8px;
   margin-bottom: 14px;
   box-shadow: var(--shadow-md);
 }

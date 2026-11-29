@@ -461,7 +461,7 @@
     return {
       id: newUid(),
       nombre: '',
-      modo: 'unidad',
+      modo: 'lote',
       precioCompra: '',
       traeCantidad: '',
       unidadMedida: 'g',
@@ -542,7 +542,6 @@
     document.getElementById('prodName').value = state.draft.nombre;
     document.getElementById('prodBatchQty').value = state.draft.cantidadLote;
     document.getElementById('prodSellPrice').value = state.draft.precioVenta;
-    document.getElementById('prodWholePacks').checked = state.draft.paquetesEnteros;
 
     renderInsumosList();
     updateEditorCalculations();
@@ -580,7 +579,7 @@
           precioCompra: Calc.parseNum(ins.precioCompra, 'money'),
           traeCantidad: ins.modo === 'paquete' ? Calc.parseNum(ins.traeCantidad, 'qty') : 1,
           unidadMedida: ins.modo === 'paquete' ? (ins.unidadMedida || 'g') : 'u',
-          usaCantidad: ins.modo === 'lote' ? 1 : Calc.parseNum(ins.usaCantidad, 'qty')
+          usaCantidad: ins.modo === 'lote' ? (Calc.parseNum(ins.usaCantidad, 'qty') || 1) : Calc.parseNum(ins.usaCantidad, 'qty')
         };
       })
     };
@@ -652,9 +651,9 @@
       var modeSwitch = document.createElement('div');
       modeSwitch.className = 'mode-switch';
       [
-        { key: 'unidad', label: 'Por unidad' },
-        { key: 'paquete', label: 'Paquete / peso' },
-        { key: 'lote', label: 'Gasto del lote' }
+        { key: 'lote', label: 'Para el lote' },
+        { key: 'unidad', label: 'Por producto' },
+        { key: 'paquete', label: 'Paquete / peso' }
       ].forEach(function (opt) {
         var b = document.createElement('button');
         b.type = 'button';
@@ -663,7 +662,7 @@
         b.addEventListener('click', function () {
           if (ins.modo === opt.key) return;
           ins.modo = opt.key;
-          if (opt.key === 'unidad' && !ins.usaCantidad) ins.usaCantidad = '1';
+          if ((opt.key === 'unidad' || opt.key === 'lote') && !ins.usaCantidad) ins.usaCantidad = '1';
           if (opt.key === 'paquete' && !ins.usaCantidad) ins.usaCantidad = '';
           renderInsumosList();
           updateEditorCalculations();
@@ -673,7 +672,21 @@
       card.appendChild(modeSwitch);
 
       // Mode-specific fields
-      if (ins.modo === 'unidad') {
+      if (ins.modo === 'lote') {
+        var gridL = document.createElement('div');
+        gridL.className = 'insumo-fields-grid';
+        gridL.appendChild(buildNumField('Precio ($)', 'Ej: 1500 o 5000', ins.precioCompra, true, function (val) {
+          ins.precioCompra = val;
+          updateInsumoFooter(idx);
+          updateEditorCalculations();
+        }));
+        gridL.appendChild(buildNumField('Cantidad comprada', '1', ins.usaCantidad, false, function (val) {
+          ins.usaCantidad = val;
+          updateInsumoFooter(idx);
+          updateEditorCalculations();
+        }));
+        card.appendChild(gridL);
+      } else if (ins.modo === 'unidad') {
         var gridU = document.createElement('div');
         gridU.className = 'insumo-fields-grid';
         gridU.appendChild(buildNumField('Precio c/u ($)', 'Ej: 1000', ins.precioCompra, true, function (val) {
@@ -681,18 +694,12 @@
           updateInsumoFooter(idx);
           updateEditorCalculations();
         }));
-        gridU.appendChild(buildNumField('Cantidad por producto', '1', ins.usaCantidad, false, function (val) {
+        gridU.appendChild(buildNumField('Usa cada producto', '1', ins.usaCantidad, false, function (val) {
           ins.usaCantidad = val;
           updateInsumoFooter(idx);
           updateEditorCalculations();
         }));
         card.appendChild(gridU);
-      } else if (ins.modo === 'lote') {
-        card.appendChild(buildNumField('Gasto total del lote ($)', 'Ej: 70300', ins.precioCompra, true, function (val) {
-          ins.precioCompra = val;
-          updateInsumoFooter(idx);
-          updateEditorCalculations();
-        }));
       } else {
         var gridP = document.createElement('div');
         gridP.className = 'insumo-fields-pack';
@@ -925,13 +932,22 @@
     if (extraEl) {
       if (ins.modo === 'paquete') {
         var rinde = Calc.calcInsumoYield(ins);
-        extraEl.textContent = rinde && rinde > 0
-          ? '1 paquete rinde ' + rinde + ' productos'
-          : 'Completá cuánto trae y cuánto usás';
+        var pp = Calc.parseNum(ins.precioCompra, 'money');
+        var trae = Calc.parseNum(ins.traeCantidad, 'qty');
+        var usa = Calc.parseNum(ins.usaCantidad, 'qty');
+        if (rinde && rinde > 0 && trae > 0 && usa > 0) {
+          var paqs = Calc.ceilSafe((usa * lote) / trae);
+          extraEl.textContent = paqs + (paqs === 1 ? ' paq. (' : ' paqs. (') + Calc.formatMoney(paqs * pp) + ') · Rinde ' + rinde + ' u.';
+        } else {
+          extraEl.textContent = 'Completá cuánto trae y cuánto usás';
+        }
       } else if (ins.modo === 'lote') {
-        extraEl.textContent = 'Dividido en ' + Calc.formatNumber(lote) + ' u. del lote';
+        var cantC = Calc.parseNum(ins.usaCantidad, 'qty') || 1;
+        var totalLoteGasto = Calc.parseNum(ins.precioCompra, 'money') * cantC;
+        extraEl.textContent = 'Suma al lote: ' + Calc.formatMoney(totalLoteGasto);
       } else {
-        extraEl.textContent = 'Costo fijo por producto';
+        var totalU = unitCost * lote;
+        extraEl.textContent = 'En ' + Calc.formatNumber(lote) + ' u.: ' + Calc.formatMoney(totalU);
       }
     }
   }
@@ -940,13 +956,12 @@
     var numericProd = draftToNumericProduct(state.draft);
     var m = Calc.computeProductMetrics(numericProd);
 
-    // Actualizar footers de insumos tipo lote por si cambio cantidadLote
+    // Actualizar footers de insumos por si cambio cantidadLote
     for (var i = 0; i < state.draft.insumos.length; i++) {
-      if (state.draft.insumos[i].modo === 'lote') updateInsumoFooter(i);
+      updateInsumoFooter(i);
     }
 
-    document.getElementById('editorUnitCostBadge').textContent = 'Costo c/u: ' + Calc.formatMoney(m.costoUnitario, true);
-    document.getElementById('wholePacksToggleBox').classList.toggle('hidden', !m.hasPaquete);
+    document.getElementById('editorUnitCostBadge').textContent = 'Total: ' + Calc.formatMoney(m.inversionTotal);
 
     // Sugerencia de rendimiento limitante
     var yieldBox = document.getElementById('yieldSuggestionBox');
@@ -961,6 +976,7 @@
     }
 
     // Tira resumen movil
+    document.getElementById('stripTotal').textContent = Calc.formatMoney(m.inversionTotal);
     document.getElementById('stripCost').textContent = Calc.formatMoney(m.costoUnitario, true);
     document.getElementById('stripPrice').textContent = m.precioVenta > 0 ? Calc.formatMoney(m.precioVenta) : '—';
     document.getElementById('stripBreakeven').textContent = m.valid
@@ -1336,7 +1352,6 @@
       document.getElementById('prodName').value = '';
       document.getElementById('prodBatchQty').value = '1';
       document.getElementById('prodSellPrice').value = '';
-      document.getElementById('prodWholePacks').checked = true;
       renderInsumosList();
       updateEditorCalculations();
       showToast('Formulario limpio');
@@ -1611,11 +1626,6 @@
       document.getElementById('prodBatchQty').value = val;
       updateEditorCalculations();
       showToast('Lote ajustado a ' + val + ' unidades');
-    });
-
-    document.getElementById('prodWholePacks').addEventListener('change', function (e) {
-      state.draft.paquetesEnteros = e.target.checked;
-      updateEditorCalculations();
     });
 
     document.getElementById('prodSellPrice').addEventListener('input', function (e) {

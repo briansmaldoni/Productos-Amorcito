@@ -127,7 +127,9 @@
 
     if (insumo.modo === 'lote') {
       var lote = parseNum(cantidadLote, 'qty');
-      return lote > 0 ? precio / lote : 0;
+      var cantComprada = parseNum(insumo.usaCantidad, 'qty');
+      var totalGasto = precio * (cantComprada > 0 ? cantComprada : 1);
+      return lote > 0 ? totalGasto / lote : 0;
     }
 
     if (insumo.modo === 'paquete') {
@@ -171,7 +173,8 @@
       if (item.modo === 'unidad' && cantidad > 0) {
         inversionFija += unitCost * cantidad;
       } else if (item.modo === 'lote') {
-        inversionFija += parseNum(item.precioCompra, 'money');
+        var cantComp = parseNum(item.usaCantidad, 'qty');
+        inversionFija += parseNum(item.precioCompra, 'money') * (cantComp > 0 ? cantComp : 1);
       } else if (item.modo === 'paquete') {
         hasPaquete = true;
         var pp = parseNum(item.precioCompra, 'money');

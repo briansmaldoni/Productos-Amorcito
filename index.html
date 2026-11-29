@@ -57,6 +57,10 @@
       <!-- Tira resumen compacta siempre visible al scrollear -->
       <div id="stickyStrip" class="sticky-strip">
         <div class="strip-cell">
+          <span class="strip-label">Total lote</span>
+          <strong id="stripTotal" class="strip-val">$0</strong>
+        </div>
+        <div class="strip-cell">
           <span class="strip-label">Costo c/u</span>
           <strong id="stripCost" class="strip-val">$0</strong>
         </div>
@@ -110,7 +114,7 @@
           <div class="card">
             <div class="card-header">
               <h3 class="card-title">Insumos y gastos</h3>
-              <span id="editorUnitCostBadge" class="pill-badge">Costo c/u: $0</span>
+              <span id="editorUnitCostBadge" class="pill-badge">Total: $0</span>
             </div>
 
             <div id="insumosList" class="insumos-list"></div>
@@ -118,19 +122,6 @@
             <button type="button" id="btnAddInsumo" class="btn btn-dashed">
               + Agregar insumo o gasto
             </button>
-
-            <label id="wholePacksToggleBox" class="toggle-box hidden" for="prodWholePacks">
-              <div class="toggle-text">
-                <span class="toggle-title">Contar paquetes enteros en la inversión</span>
-                <span id="wholePacksDesc" class="toggle-desc">
-                  Suma la plata real de los paquetes cerrados que necesitás comprar para armar este lote.
-                </span>
-              </div>
-              <span class="switch">
-                <input type="checkbox" id="prodWholePacks" checked>
-                <span class="slider"></span>
-              </span>
-            </label>
           </div>
         </div>
 

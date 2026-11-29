@@ -140,3 +140,25 @@ test('findCascadeAffectedProducts detecta cambios de costo sin confundir modos d
   assert.deepEqual(res.affectedProductNames, ['Velas']);
   assert.equal(res.changes[0].precioCompra, 9200);
 });
+
+test('Caso real Bolitas de Navidad: $47.300 + 12 impresiones ($1.500) + $5.000 cintas = $70.300', () => {
+  const m = Calc.computeProductMetrics({
+    nombre: 'Bolitas de Navidad',
+    cantidadLote: 24,
+    precioVenta: 8000,
+    paquetesEnteros: true,
+    insumos: [
+      { nombre: 'Bolitas', modo: 'paquete', precioCompra: 47300, traeCantidad: 24, unidadMedida: 'u', usaCantidad: 1 },
+      { nombre: 'Impresiones', modo: 'lote', precioCompra: 1500, usaCantidad: 12 },
+      { nombre: 'Cintas', modo: 'lote', precioCompra: 5000, usaCantidad: 1 }
+    ]
+  });
+
+  assert.equal(m.valid, true);
+  assert.equal(m.inversionTotal, 70300);
+  assert.ok(Math.abs(m.costoUnitario - 2929.17) < 0.01);
+  assert.equal(m.beUnidades, 9);
+  assert.equal(m.desdeProducto, 10);
+  assert.equal(m.gananciaNetaLote, 121700);
+});
+
