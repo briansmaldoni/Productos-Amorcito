@@ -1959,10 +1959,95 @@
     }
   }
 
+  function setupPullToRefresh() {
+    var indicator = document.getElementById('ptrIndicator');
+    var label = document.getElementById('ptrText');
+    var startY = 0;
+    var pullDist = 0;
+    var tracking = false;
+    var refreshing = false;
+    var THRESHOLD = 68;
+
+    function isAnyModalOpen() {
+      return !document.getElementById('modalPin').classList.contains('hidden') ||
+        !document.getElementById('modalCascade').classList.contains('hidden') ||
+        !document.getElementById('modalUnsaved').classList.contains('hidden');
+    }
+
+    window.addEventListener('touchstart', function (e) {
+      if (refreshing || state.view !== 'home' || isAnyModalOpen()) return;
+      if (window.scrollY > 2 || !e.touches || e.touches.length !== 1) return;
+      startY = e.touches[0].clientY;
+      pullDist = 0;
+      tracking = true;
+    }, { passive: true });
+
+    window.addEventListener('touchmove', function (e) {
+      if (!tracking || refreshing || !e.touches || e.touches.length !== 1) return;
+      var dy = e.touches[0].clientY - startY;
+      if (dy <= 0) {
+        if (pullDist > 0) {
+          pullDist = 0;
+          indicator.classList.remove('is-pulling');
+          indicator.style.height = '0px';
+        }
+        return;
+      }
+      if (window.scrollY > 2) {
+        tracking = false;
+        return;
+      }
+      pullDist = Math.min(96, dy * 0.55);
+      indicator.classList.add('is-pulling');
+      indicator.style.height = Math.round(pullDist) + 'px';
+      label.textContent = pullDist >= THRESHOLD ? 'Soltá para sincronizar' : 'Deslizá para actualizar';
+    }, { passive: true });
+
+    function finishPull() {
+      if (!tracking) return;
+      tracking = false;
+      indicator.classList.remove('is-pulling');
+
+      if (pullDist >= THRESHOLD && !refreshing) {
+        refreshing = true;
+        indicator.style.height = '';
+        indicator.classList.add('is-loading');
+        label.textContent = 'Actualizando...';
+
+        var done = function () {
+          refreshing = false;
+          indicator.classList.remove('is-loading');
+          indicator.style.height = '0px';
+        };
+
+        if (state.deviceToken) {
+          runSync().then(function () {
+            if (state.syncStatus === 'ok') {
+              showToast('Productos actualizados', { type: 'success' });
+            }
+          }).finally(done);
+        } else {
+          renderHome();
+          setTimeout(function () {
+            showToast('Lista actualizada');
+            done();
+          }, 350);
+        }
+      } else {
+        indicator.style.height = '0px';
+      }
+      pullDist = 0;
+    }
+
+    window.addEventListener('touchend', finishPull, { passive: true });
+    window.addEventListener('touchcancel', finishPull, { passive: true });
+  }
+
   function init() {
     loadLocalState();
     bindEvents();
     nav.init();
+    setupPullToRefresh();
     registerServiceWorker();
     renderHome();
 

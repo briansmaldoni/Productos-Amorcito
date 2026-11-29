@@ -79,6 +79,49 @@ input, select, textarea {
   padding: 14px;
 }
 
+/* ==================== PULL TO REFRESH (HOME) ==================== */
+.ptr-indicator {
+  height: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--primary);
+  transition: height 0.18s ease, opacity 0.18s ease;
+  opacity: 0;
+}
+
+.ptr-indicator.is-pulling {
+  transition: none;
+  opacity: 1;
+}
+
+.ptr-indicator.is-loading {
+  height: 46px;
+  opacity: 1;
+}
+
+.ptr-spinner {
+  width: 16px;
+  height: 16px;
+  border: 2.5px solid var(--primary-border);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.ptr-indicator.is-loading .ptr-spinner {
+  animation: ptrSpin 0.7s linear infinite;
+}
+
+@keyframes ptrSpin {
+  to { transform: rotate(360deg); }
+}
+
 @media (min-width: 768px) {
   .app-shell {
     padding: 22px;

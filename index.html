@@ -13,6 +13,12 @@
 </head>
 <body>
   <div class="app-shell">
+    <!-- Indicador Pull-to-Refresh (solo en Home) -->
+    <div id="ptrIndicator" class="ptr-indicator" aria-live="polite">
+      <span id="ptrSpinner" class="ptr-spinner"></span>
+      <span id="ptrText">Deslizá para actualizar</span>
+    </div>
+
     <!-- ==================== VISTA 1: MIS PRODUCTOS ==================== -->
     <section id="viewHome" class="view">
       <header class="top-bar">
