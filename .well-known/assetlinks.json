@@ -3,9 +3,9 @@
     "relation": ["delegate_permission/common.handle_all_urls"],
     "target": {
       "namespace": "android_app",
-      "package_name": "io.github.briansmaldoni.twa",
+      "package_name": "io.github.briansmaldoni.Presupuesto.twa",
       "sha256_cert_fingerprints": [
-        "19:EE:F2:D0:FB:D4:63:0F:14:C1:34:04:65:B3:E5:47:78:C9:A1:56:9E:44:95:76:62:B7:5A:BB:7D:D1:2A:9D"
+        "53:95:42:A4:B8:2C:E5:F6:47:C2:09:F6:94:60:8D:9C:8E:83:3F:F9:40:BA:8B:F7:23:9C:EB:8C:11:30:EE:95"
       ]
     }
   }
