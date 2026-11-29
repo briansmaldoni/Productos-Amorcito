@@ -3,9 +3,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
-  <meta name="theme-color" content="#6d28d9">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; object-src 'none'; base-uri 'self'; form-action 'none';">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#faf8f6">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; object-src 'none'; base-uri 'self'; form-action 'none';">
   <title>Presupuesto Amorcito</title>
+  <link rel="preload" href="./fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
   <link rel="apple-touch-icon" href="./icons/icon-192.png">
@@ -23,13 +25,21 @@
     <section id="viewHome" class="view">
       <header class="top-bar">
         <div class="brand-block">
-          <h1 class="brand-title">Presupuesto Amorcito</h1>
+          <div class="brand-row">
+            <span class="brand-emblem" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 32 32" fill="none">
+                <path d="M11.5 6.5C12.3 11.2 13.6 12.6 16.5 13.5C13.6 14.4 12.3 15.8 11.5 20.5C10.7 15.8 9.4 14.4 6.5 13.5C9.4 12.6 10.7 11.2 11.5 6.5Z" fill="#FAF8F6"/>
+                <path d="M11.5 21.5C11.5 24.4 13.6 26.2 16.2 26.2C18.9 26.2 20.8 24.4 20.8 21.4V12.5C20.8 9.2 23.1 7.2 26.2 7.2" stroke="#FAF8F6" stroke-width="2.1" stroke-linecap="round"/>
+              </svg>
+            </span>
+            <h1 class="brand-title">Presupuesto Amorcito</h1>
+          </div>
           <button type="button" id="btnSyncPill" class="sync-pill" aria-live="polite">
             <span class="sync-dot"></span>
             <span id="syncPillText">Listo</span>
           </button>
         </div>
-        <button type="button" id="btnNewTop" class="btn btn-primary">
+        <button type="button" id="btnNewTop" class="btn btn-primary btn-pill">
           <span aria-hidden="true">+</span> Nuevo
         </button>
       </header>
@@ -52,10 +62,11 @@
     <section id="viewDetail" class="view hidden">
       <header class="editor-top-bar">
         <button type="button" id="btnDetailBack" class="btn btn-outline btn-back" aria-label="Volver a mis productos">
-          ← Volver
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg>
+          <span>Volver</span>
         </button>
         <h2 id="detailTitle" class="editor-title">Resumen</h2>
-        <button type="button" id="btnDetailEditTop" class="btn btn-primary btn-sm">
+        <button type="button" id="btnDetailEditTop" class="btn btn-soft btn-sm">
           Editar
         </button>
       </header>
@@ -87,7 +98,7 @@
                 Copiar resumen
               </button>
               <button type="button" id="btnDetailDelete" class="btn btn-outline-danger">
-                Eliminar producto
+                Eliminar
               </button>
             </div>
           </div>
@@ -106,11 +117,12 @@
     <!-- ==================== VISTA 2: CREAR / EDITAR PRODUCTO ==================== -->
     <section id="viewEditor" class="view hidden">
       <header class="editor-top-bar">
-        <button type="button" id="btnEditorBack" class="btn btn-outline btn-back" aria-label="Volver a mis productos">
-          ← Volver
+        <button type="button" id="btnEditorBack" class="btn btn-outline btn-back" aria-label="Volver">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg>
+          <span>Volver</span>
         </button>
         <h2 id="editorTitle" class="editor-title">Nuevo producto</h2>
-        <button type="button" id="btnEditorSaveTop" class="btn btn-primary btn-sm">
+        <button type="button" id="btnEditorSaveTop" class="btn btn-soft btn-sm">
           Guardar
         </button>
       </header>
@@ -146,7 +158,7 @@
                 type="text"
                 id="prodName"
                 class="input"
-                placeholder="Ej: Velas aromáticas, Cuaderno A5..."
+                placeholder="Ej: Bolitas de Navidad, Cuaderno A5..."
                 autocomplete="off"
                 autocapitalize="sentences"
                 enterkeyhint="next"

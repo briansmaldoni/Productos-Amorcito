@@ -319,6 +319,53 @@
       });
   }
 
+  function createSvgElement(tag, attrs) {
+    var el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    var keys = Object.keys(attrs || {});
+    for (var i = 0; i < keys.length; i++) {
+      el.setAttribute(keys[i], attrs[keys[i]]);
+    }
+    return el;
+  }
+
+  function createBrandSealSvg(size) {
+    var svg = createSvgElement('svg', {
+      width: String(size),
+      height: String(size),
+      viewBox: '0 0 32 32',
+      fill: 'none',
+      'aria-hidden': 'true',
+      focusable: 'false'
+    });
+    svg.appendChild(createSvgElement('path', {
+      d: 'M11.5 6.5C12.3 11.2 13.6 12.6 16.5 13.5C13.6 14.4 12.3 15.8 11.5 20.5C10.7 15.8 9.4 14.4 6.5 13.5C9.4 12.6 10.7 11.2 11.5 6.5Z',
+      fill: '#FAF8F6'
+    }));
+    svg.appendChild(createSvgElement('path', {
+      d: 'M11.5 21.5C11.5 24.4 13.6 26.2 16.2 26.2C18.9 26.2 20.8 24.4 20.8 21.4V12.5C20.8 9.2 23.1 7.2 26.2 7.2',
+      stroke: '#FAF8F6',
+      'stroke-width': '2.1',
+      'stroke-linecap': 'round'
+    }));
+    return svg;
+  }
+
+  function createCloseIconSvg() {
+    var svg = createSvgElement('svg', {
+      width: '17',
+      height: '17',
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': '2',
+      'stroke-linecap': 'round',
+      'aria-hidden': 'true',
+      focusable: 'false'
+    });
+    svg.appendChild(createSvgElement('path', { d: 'M18 6L6 18M6 6l12 12' }));
+    return svg;
+  }
+
   function renderHome() {
     var active = getActiveProducts();
     var searchWrap = document.getElementById('homeSearchWrap');
@@ -330,6 +377,11 @@
       var emptyCard = document.createElement('div');
       emptyCard.className = 'empty-home-card';
 
+      var seal = document.createElement('div');
+      seal.className = 'empty-seal';
+      seal.setAttribute('aria-hidden', 'true');
+      seal.appendChild(createBrandSealSvg(28));
+
       var h2 = document.createElement('h2');
       h2.textContent = 'Todavía no hay productos';
       var p = document.createElement('p');
@@ -337,9 +389,10 @@
       var bigBtn = document.createElement('button');
       bigBtn.type = 'button';
       bigBtn.className = 'btn btn-primary btn-hero-new';
-      bigBtn.textContent = '+ Nuevo';
+      bigBtn.textContent = '+ Nuevo producto';
       bigBtn.addEventListener('click', function () { openNewEditor(); });
 
+      emptyCard.appendChild(seal);
       emptyCard.appendChild(h2);
       emptyCard.appendChild(p);
       emptyCard.appendChild(bigBtn);
@@ -380,7 +433,7 @@
       top.className = 'product-card-top';
 
       var titleBox = document.createElement('div');
-      var h3 = document.createElement('h3');
+      var h3 = document.createElement('span');
       h3.className = 'product-card-name';
       h3.textContent = prod.nombre || 'Producto sin nombre';
       var sub = document.createElement('span');
@@ -414,17 +467,14 @@
       ));
       card.appendChild(stats);
 
-      var foot = document.createElement('div');
-      foot.className = 'product-card-foot';
-      var leftFoot = document.createElement('span');
-      leftFoot.textContent = m.valid
-        ? (m.beUnidades > m.cantidad ? 'Recuperarías en ' + m.beUnidades + ' u.' : 'Recuperás inversión en ' + m.beUnidades + ' u.')
-        : 'Completar datos';
-      var rightFoot = document.createElement('span');
-      rightFoot.textContent = 'Ver resumen →';
-      foot.appendChild(leftFoot);
-      foot.appendChild(rightFoot);
-      card.appendChild(foot);
+      if (!m.valid) {
+        var foot = document.createElement('div');
+        foot.className = 'product-card-foot';
+        var leftFoot = document.createElement('span');
+        leftFoot.textContent = 'Completar precio de venta';
+        foot.appendChild(leftFoot);
+        card.appendChild(foot);
+      }
 
       container.appendChild(card);
     });
@@ -653,7 +703,7 @@
     document.getElementById('editorTitle').textContent = isEdit ? 'Editar producto' : 'Nuevo producto';
     document.getElementById('btnSaveProduct').textContent = isEdit ? 'Guardar cambios' : 'Guardar producto';
     document.getElementById('btnDuplicateNew').classList.toggle('hidden', !isEdit);
-    document.getElementById('btnResetOrDelete').textContent = isEdit ? 'Eliminar producto' : 'Limpiar';
+    document.getElementById('btnResetOrDelete').textContent = isEdit ? 'Eliminar' : 'Limpiar';
 
     document.getElementById('prodName').value = state.draft.nombre;
     document.getElementById('prodBatchQty').value = state.draft.cantidadLote;
@@ -723,8 +773,10 @@
 
       var nameInput = document.createElement('input');
       nameInput.type = 'text';
+      nameInput.id = 'ins_name_' + idx;
       nameInput.className = 'input';
       nameInput.placeholder = 'Nombre del insumo (ej: Algodón, Hoja...)';
+      nameInput.setAttribute('aria-label', 'Nombre del insumo');
       nameInput.value = ins.nombre;
       nameInput.autocomplete = 'off';
       nameInput.autocapitalize = 'sentences';
@@ -761,7 +813,7 @@
       delBtn.className = 'btn-icon-danger';
       delBtn.title = 'Quitar insumo';
       delBtn.setAttribute('aria-label', 'Quitar insumo');
-      delBtn.textContent = '✕';
+      delBtn.appendChild(createCloseIconSvg());
       delBtn.addEventListener('click', function () {
         removeInsumoAt(idx);
       });
@@ -773,14 +825,18 @@
       // 3-mode selector
       var modeSwitch = document.createElement('div');
       modeSwitch.className = 'mode-switch';
+      modeSwitch.setAttribute('role', 'group');
+      modeSwitch.setAttribute('aria-label', 'Modo de cálculo del insumo');
       [
         { key: 'lote', label: 'Para el lote' },
         { key: 'unidad', label: 'Por producto' },
         { key: 'paquete', label: 'Paquete / peso' }
       ].forEach(function (opt) {
         var b = document.createElement('button');
+        var isModeActive = ins.modo === opt.key;
         b.type = 'button';
-        b.className = 'mode-btn' + (ins.modo === opt.key ? ' active' : '');
+        b.className = 'mode-btn' + (isModeActive ? ' active' : '');
+        b.setAttribute('aria-pressed', isModeActive ? 'true' : 'false');
         b.textContent = opt.label;
         b.addEventListener('click', function () {
           if (ins.modo === opt.key) return;
@@ -798,50 +854,53 @@
       if (ins.modo === 'lote') {
         var gridL = document.createElement('div');
         gridL.className = 'insumo-fields-grid';
-        gridL.appendChild(buildNumField('Precio ($)', 'Ej: 1500 o 5000', ins.precioCompra, true, function (val) {
+        gridL.appendChild(buildNumField('Precio ($)', 'Ej: 1.500', ins.precioCompra, true, function (val) {
           ins.precioCompra = val;
           updateInsumoFooter(idx);
           updateEditorCalculations();
-        }));
+        }, 'ins_precio_' + idx));
         gridL.appendChild(buildNumField('Cantidad comprada', '1', ins.usaCantidad, false, function (val) {
           ins.usaCantidad = val;
           updateInsumoFooter(idx);
           updateEditorCalculations();
-        }));
+        }, 'ins_cant_' + idx));
         card.appendChild(gridL);
       } else if (ins.modo === 'unidad') {
         var gridU = document.createElement('div');
         gridU.className = 'insumo-fields-grid';
-        gridU.appendChild(buildNumField('Precio c/u ($)', 'Ej: 1000', ins.precioCompra, true, function (val) {
+        gridU.appendChild(buildNumField('Precio c/u ($)', 'Ej: 1.000', ins.precioCompra, true, function (val) {
           ins.precioCompra = val;
           updateInsumoFooter(idx);
           updateEditorCalculations();
-        }));
+        }, 'ins_precio_' + idx));
         gridU.appendChild(buildNumField('Usa cada producto', '1', ins.usaCantidad, false, function (val) {
           ins.usaCantidad = val;
           updateInsumoFooter(idx);
           updateEditorCalculations();
-        }));
+        }, 'ins_usa_u_' + idx));
         card.appendChild(gridU);
       } else {
         var gridP = document.createElement('div');
         gridP.className = 'insumo-fields-pack';
-        gridP.appendChild(buildNumField('Precio paquete ($)', 'Ej: 8000', ins.precioCompra, true, function (val) {
+        gridP.appendChild(buildNumField('Precio paquete ($)', 'Ej: 8.000', ins.precioCompra, true, function (val) {
           ins.precioCompra = val;
           updateInsumoFooter(idx);
           updateEditorCalculations();
-        }));
+        }, 'ins_precio_' + idx));
 
         // Trae + Unidad
         var packWrap = document.createElement('div');
+        var traeId = 'ins_trae_' + idx;
         var packLbl = document.createElement('label');
         packLbl.className = 'insumo-field-label';
+        packLbl.htmlFor = traeId;
         packLbl.textContent = 'El paquete trae';
         var packRow = document.createElement('div');
         packRow.className = 'pack-size-row';
 
         var traeInput = document.createElement('input');
         traeInput.type = 'text';
+        traeInput.id = traeId;
         traeInput.inputMode = 'decimal';
         traeInput.className = 'input';
         traeInput.placeholder = '500';
@@ -957,9 +1016,11 @@
   }
 
   function buildNumField(labelText, placeholder, value, isMoney, onChange, inputId) {
+    var resolvedId = inputId || newUid();
     var wrap = document.createElement('div');
     var lbl = document.createElement('label');
     lbl.className = 'insumo-field-label';
+    lbl.htmlFor = resolvedId;
     lbl.textContent = labelText;
 
     var inputWrap = document.createElement('div');
@@ -974,13 +1035,13 @@
 
     var inp = document.createElement('input');
     inp.type = 'text';
+    inp.id = resolvedId;
     inp.inputMode = 'decimal';
     inp.className = 'input' + (isMoney ? ' has-prefix' : '');
     inp.placeholder = placeholder;
     inp.value = value;
     inp.spellcheck = false;
     inp.setAttribute('enterkeyhint', 'next');
-    if (inputId) inp.id = inputId;
 
     attachSmartFocusSelect(inp);
 
@@ -1169,8 +1230,10 @@
       sugWrap.classList.remove('hidden');
       suggestions.forEach(function (sug) {
         var chip = document.createElement('button');
+        var isSugActive = Math.abs(m.precioVenta - sug.price) < 0.01;
         chip.type = 'button';
-        chip.className = 'chip-price' + (Math.abs(m.precioVenta - sug.price) < 0.01 ? ' active' : '');
+        chip.className = 'chip-price' + (isSugActive ? ' active' : '');
+        chip.setAttribute('aria-pressed', isSugActive ? 'true' : 'false');
         chip.textContent = sug.label + ' · ' + Calc.formatMoney(sug.price);
         chip.addEventListener('click', function () {
           state.draft.precioVenta = formatMoneyForInput(sug.price);
@@ -1204,17 +1267,7 @@
       return;
     }
 
-    if (m.precioVenta <= m.costoUnitario) {
-      var alertEl = document.createElement('div');
-      alertEl.className = 'alert-box alert-danger';
-      var diff = m.costoUnitario - m.precioVenta;
-      alertEl.textContent = diff === 0
-        ? 'Estás vendiendo justo al costo (' + Calc.formatMoney(m.costoUnitario, true) + '). No deja ganancia.'
-        : '¡Cuidado! El precio (' + Calc.formatMoney(m.precioVenta) + ') es menor al costo por unidad (' + Calc.formatMoney(m.costoUnitario, true) + '). Estás perdiendo ' + Calc.formatMoney(diff, true) + ' por producto.';
-      container.appendChild(alertEl);
-    }
-
-    // Tarjeta Punto de Equilibrio
+    // Tarjeta Punto de Equilibrio (integra en un solo bloque claro incluso si el precio queda bajo el costo)
     var beCard = document.createElement('div');
     var costPct = 0;
     var profitPct = 0;
@@ -1225,8 +1278,11 @@
     if (m.precioVenta <= m.costoUnitario) {
       beCard.className = 'breakeven-card is-danger';
       costPct = 100;
-      headlineText = 'Con este precio no se recupera la inversión porque cada producto se vende sin ganancia.';
-      legendLeft = 'Costo mayor o igual al precio';
+      var diff = m.costoUnitario - m.precioVenta;
+      headlineText = diff === 0
+        ? 'Estás vendiendo justo al costo (' + Calc.formatMoney(m.costoUnitario, true) + '). No deja ganancia ni recupera otros gastos.'
+        : 'El precio (' + Calc.formatMoney(m.precioVenta) + ') es menor al costo por unidad (' + Calc.formatMoney(m.costoUnitario, true) + '): perdés ' + Calc.formatMoney(diff, true) + ' en cada venta.';
+      legendLeft = 'Subí el precio por encima de ' + Calc.formatMoney(m.costoUnitario, true);
     } else if (m.beUnidades > m.cantidad) {
       beCard.className = 'breakeven-card is-danger';
       costPct = 100;
@@ -1366,7 +1422,7 @@
 
     var thead = document.createElement('thead');
     var hr = document.createElement('tr');
-    ['Precio', 'Ganás c/u', 'Recuperás', 'Ganancia lote'].forEach(function (col) {
+    ['Precio', 'Ganás c/u', 'Recuperás', 'En el lote'].forEach(function (col) {
       var th = document.createElement('th');
       th.textContent = col;
       hr.appendChild(th);
@@ -1390,7 +1446,14 @@
       }
 
       var tdPrice = document.createElement('td');
-      tdPrice.textContent = Calc.formatMoney(row.price) + (row.isCurrent ? ' (Actual)' : '');
+      if (row.isCurrent) {
+        tr.setAttribute('aria-current', 'true');
+        var dot = document.createElement('span');
+        dot.className = 'current-dot';
+        dot.setAttribute('aria-hidden', 'true');
+        tdPrice.appendChild(dot);
+      }
+      tdPrice.appendChild(document.createTextNode(Calc.formatMoney(row.price)));
 
       var tdGain = document.createElement('td');
       tdGain.className = row.gainUnit > 0 ? 'text-green' : (row.gainUnit < 0 ? 'text-red' : '');
@@ -1532,7 +1595,7 @@
       document.getElementById('editorTitle').textContent = 'Editar producto';
       document.getElementById('btnSaveProduct').textContent = 'Guardar cambios';
       document.getElementById('btnDuplicateNew').classList.remove('hidden');
-      document.getElementById('btnResetOrDelete').textContent = 'Eliminar producto';
+      document.getElementById('btnResetOrDelete').textContent = 'Eliminar';
     }
   }
 
@@ -1763,6 +1826,7 @@
       state.pendingCascade = null;
       modal.classList.add('hidden');
     });
+    setTimeout(function () { document.getElementById('btnCascadeAll').focus(); }, 40);
   }
 
   function openUnsavedModal() {
@@ -1771,6 +1835,7 @@
     nav.push('modalUnsaved', function () {
       modal.classList.add('hidden');
     });
+    setTimeout(function () { document.getElementById('btnUnsavedSave').focus(); }, 40);
   }
 
   /* ========================================================================
@@ -1947,6 +2012,19 @@
     document.getElementById('btnUnsavedStay').addEventListener('click', function () {
       document.getElementById('modalUnsaved').classList.add('hidden');
       nav.popTopViaUi();
+    });
+
+    window.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      if (!document.getElementById('modalUnsaved').classList.contains('hidden')) {
+        document.getElementById('btnUnsavedStay').click();
+      } else if (!document.getElementById('modalCascade').classList.contains('hidden')) {
+        state.pendingCascade = null;
+        document.getElementById('modalCascade').classList.add('hidden');
+        nav.popTopViaUi();
+      } else if (!document.getElementById('modalPin').classList.contains('hidden')) {
+        document.getElementById('btnPinCancel').click();
+      }
     });
   }
 

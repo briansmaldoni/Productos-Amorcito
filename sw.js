@@ -1,5 +1,5 @@
-var CACHE_NAME = 'presupuesto-amorcito-v6';
-var ASSETS = [
+var CACHE_NAME = 'presupuesto-amorcito-v7';
+var SHELL_ASSETS = [
   './',
   './index.html',
   './styles.css',
@@ -10,11 +10,24 @@ var ASSETS = [
   './icons/icon-512.png',
   './icons/icon-maskable-512.png'
 ];
+var FONT_ASSETS = [
+  './fonts/plus-jakarta-sans-latin-wght-normal.woff2',
+  './fonts/lora-latin-600-normal.woff2'
+];
 
 self.addEventListener('install', function (event) {
   event.waitUntil(
     caches.open(CACHE_NAME).then(function (cache) {
-      return cache.addAll(ASSETS);
+      var freshShell = SHELL_ASSETS.map(function (u) {
+        return new Request(u, { cache: 'reload' });
+      });
+      return cache.addAll(freshShell).then(function () {
+        return Promise.allSettled(
+          FONT_ASSETS.map(function (f) {
+            return cache.add(new Request(f, { cache: 'reload' }));
+          })
+        );
+      });
     }).then(function () {
       return self.skipWaiting();
     })
@@ -42,6 +55,26 @@ self.addEventListener('fetch', function (event) {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.indexOf('.well-known/assetlinks.json') !== -1) return;
 
+  // Cache-First para tipografias e iconos inmutables (evita FOUT en movil)
+  if (/\.(woff2|png|ico)$/i.test(url.pathname)) {
+    event.respondWith(
+      caches.match(req).then(function (cached) {
+        if (cached) return cached;
+        return fetch(req).then(function (networkRes) {
+          if (networkRes && networkRes.status === 200 && networkRes.type === 'basic') {
+            var copy = networkRes.clone();
+            caches.open(CACHE_NAME).then(function (cache) {
+              cache.put(req, copy);
+            });
+          }
+          return networkRes;
+        });
+      })
+    );
+    return;
+  }
+
+  // Network-First para HTML, CSS y JS
   event.respondWith(
     fetch(req).then(function (networkRes) {
       if (networkRes && networkRes.status === 200 && networkRes.type === 'basic') {
@@ -53,7 +86,11 @@ self.addEventListener('fetch', function (event) {
       return networkRes;
     }).catch(function () {
       return caches.match(req).then(function (cached) {
-        return cached || caches.match('./index.html');
+        if (cached) return cached;
+        if (req.mode === 'navigate') {
+          return caches.match('./index.html');
+        }
+        return Response.error();
       });
     })
   );
