@@ -2121,6 +2121,15 @@
     window.addEventListener('touchcancel', finishPull, { passive: true });
   }
 
+  function dismissBootSplash() {
+    var splash = document.getElementById('bootSplash');
+    if (!splash) return;
+    splash.classList.add('is-ready');
+    setTimeout(function () {
+      if (splash.parentNode) splash.parentNode.removeChild(splash);
+    }, 260);
+  }
+
   function init() {
     loadLocalState();
     bindEvents();
@@ -2128,6 +2137,7 @@
     setupPullToRefresh();
     registerServiceWorker();
     renderHome();
+    dismissBootSplash();
 
     if (state.deviceToken) {
       runSync();

@@ -14,6 +14,16 @@
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
+  <!-- Arranque visual inmediato (evita pantalla vacía durante inicialización en TWA) -->
+  <div id="bootSplash" class="boot-splash" aria-hidden="true">
+    <div class="boot-splash-emblem">
+      <svg width="42" height="42" viewBox="0 0 32 32" fill="none" aria-hidden="true" focusable="false">
+        <path d="M11.5 6.5C12.3 11.2 13.6 12.6 16.5 13.5C13.6 14.4 12.3 15.8 11.5 20.5C10.7 15.8 9.4 14.4 6.5 13.5C9.4 12.6 10.7 11.2 11.5 6.5Z" fill="#FAF8F6"/>
+        <path d="M11.5 21.5C11.5 24.4 13.6 26.2 16.2 26.2C18.9 26.2 20.8 24.4 20.8 21.4V12.5C20.8 9.2 23.1 7.2 26.2 7.2" stroke="#FAF8F6" stroke-width="2.1" stroke-linecap="round"/>
+      </svg>
+    </div>
+  </div>
+
   <div class="app-shell">
     <!-- Indicador Pull-to-Refresh (solo en Home) -->
     <div id="ptrIndicator" class="ptr-indicator" aria-live="polite">

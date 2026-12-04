@@ -129,6 +129,34 @@ input[inputmode="decimal"] {
   display: none !important;
 }
 
+.boot-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background-color: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 1;
+  transition: opacity 0.22s ease-out;
+}
+
+.boot-splash.is-ready {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.boot-splash-emblem {
+  width: 78px;
+  height: 78px;
+  border-radius: 22px;
+  background-color: var(--brand-lilac);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 14px 32px -10px rgba(92, 65, 104, 0.32);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .view:not(.hidden) {
   animation: viewReveal 0.18s ease-out;
 }

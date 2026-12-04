@@ -1,4 +1,4 @@
-var CACHE_NAME = 'presupuesto-amorcito-v7';
+var CACHE_NAME = 'presupuesto-amorcito-v8';
 var SHELL_ASSETS = [
   './',
   './index.html',
