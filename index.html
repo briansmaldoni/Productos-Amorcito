@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
   <meta name="color-scheme" content="light">
   <meta name="theme-color" content="#faf8f6">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; object-src 'none'; base-uri 'self'; form-action 'none';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; object-src 'none'; base-uri 'self'; form-action 'none';">
   <title>Presupuesto Amorcito</title>
   <link rel="preload" href="./fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="manifest" href="./manifest.json">
@@ -288,6 +288,22 @@
       <div class="modal-actions">
         <button type="button" id="btnPinSubmit" class="btn btn-primary">Conectar</button>
         <button type="button" id="btnPinCancel" class="btn btn-outline">Usar solo en este celu</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Gestión de sesión en la nube -->
+  <div id="modalSession" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modalSessionTitle">
+    <div class="modal-card">
+      <h3 id="modalSessionTitle" class="modal-title">Estado de la nube</h3>
+      <p id="modalSessionDesc" class="modal-desc">
+        Este celu está conectado con tu planilla de Google Sheets.
+      </p>
+      <div class="modal-actions-col">
+        <button type="button" id="btnSessionSync" class="btn btn-primary">Sincronizar ahora</button>
+        <button type="button" id="btnSessionDisconnect" class="btn btn-outline">Desconectar este celu</button>
+        <button type="button" id="btnSessionDisconnectWipe" class="btn btn-outline-danger">Desconectar y borrar datos locales</button>
+        <button type="button" id="btnSessionClose" class="btn btn-outline">Cerrar</button>
       </div>
     </div>
   </div>

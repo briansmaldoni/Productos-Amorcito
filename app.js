@@ -1,6 +1,13 @@
 (function () {
   'use strict';
 
+  if (window.top !== window.self) {
+    window.addEventListener('DOMContentLoaded', function () {
+      document.body.textContent = 'Por seguridad, Presupuesto Amorcito no puede abrirse dentro de otra página.';
+    });
+    return;
+  }
+
   var Calc = window.CalcEngine;
   var GAS_EXEC_URL = 'https://script.google.com/macros/s/AKfycbzexQ7u6MwJIszqigIE1Se_xcvLxNvdLPg-Wqxfgc00sixrZxZ8vT4VjuBnsUrTnWU8/exec';
   var STORAGE_PREFIX = 'presupuesto_amorcito_v1_';
@@ -8,6 +15,8 @@
   var KEY_TOKEN = STORAGE_PREFIX + 'device_token';
   var KEY_SERVER_REV = STORAGE_PREFIX + 'server_rev';
   var KEY_LOCAL_ONLY = STORAGE_PREFIX + 'local_only';
+  var MAX_INSUMOS_PER_PRODUCT = 120;
+  var MAX_AUTH_FIELD_CHARS = 128;
 
   var UNITS = ['g', 'kg', 'ml', 'L', 'cm', 'm', 'u'];
 
@@ -30,6 +39,7 @@
     activeAcIndex: -1,
     syncTimer: null,
     syncInFlight: false,
+    syncQueued: false,
     lastToastBackTime: 0
   };
 
@@ -75,13 +85,12 @@
     if (window.crypto && typeof window.crypto.randomUUID === 'function') {
       return window.crypto.randomUUID();
     }
-    var arr = new Uint32Array(4);
-    if (window.crypto && window.crypto.getRandomValues) {
+    if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+      var arr = new Uint32Array(4);
       window.crypto.getRandomValues(arr);
-    } else {
-      for (var i = 0; i < 4; i++) arr[i] = Math.floor(Math.random() * 0xffffffff);
+      return 'id_' + Array.from(arr).map(function (n) { return n.toString(16).padStart(8, '0'); }).join('');
     }
-    return 'id_' + Array.from(arr).map(function (n) { return n.toString(16); }).join('');
+    throw new Error('Web Crypto API no disponible');
   }
 
   /* ========================================================================
@@ -163,8 +172,10 @@
       } catch (e) {
         return {
           ok: false,
-          code: 'SERVER_HTML_RESPONSE',
-          message: 'El servidor respondió un formato inesperado. Si actualizaste Apps Script hace poco, autorizá permisos en el editor.'
+          code: res.ok ? 'SERVER_HTML_RESPONSE' : 'SERVER_HTTP_ERROR',
+          message: res.ok
+            ? 'El servidor respondió un formato inesperado. Si actualizaste Apps Script hace poco, autorizá permisos en el editor.'
+            : 'El servidor devolvió un error HTTP (' + res.status + ').'
         };
       }
     } catch (err) {
@@ -191,7 +202,7 @@
   }
 
   function mergeServerProducts(serverList, pendingIds) {
-    var byId = {};
+    var byId = Object.create(null);
     for (var i = 0; i < serverList.length; i++) {
       var sp = serverList[i];
       if (!sp || !sp.id) continue;
@@ -209,12 +220,17 @@
   }
 
   function scheduleSync(immediate) {
-    if (state.syncTimer) clearTimeout(state.syncTimer);
     if (!state.deviceToken) {
+      if (state.syncTimer) clearTimeout(state.syncTimer);
       if (!state.localOnly) setSyncPill('auth', 'Ingresar clave para nube');
       else setSyncPill('offline', 'Guardado en el celu');
       return;
     }
+    if (state.syncInFlight) {
+      state.syncQueued = true;
+      return;
+    }
+    if (state.syncTimer) clearTimeout(state.syncTimer);
     setSyncPill('busy', 'Sincronizando...');
     state.syncTimer = setTimeout(function () {
       runSync();
@@ -222,53 +238,108 @@
   }
 
   async function runSync() {
-    if (state.syncInFlight || !state.deviceToken) return;
+    if (!state.deviceToken) return;
+    if (state.syncInFlight) {
+      state.syncQueued = true;
+      return;
+    }
+    if (state.syncTimer) {
+      clearTimeout(state.syncTimer);
+      state.syncTimer = null;
+    }
     state.syncInFlight = true;
+    state.syncQueued = false;
     setSyncPill('busy', 'Sincronizando...');
 
-    var dirtyItems = state.products.filter(function (p) { return p && p.dirty; });
-    var pendingIds = {};
-    var changes = dirtyItems.map(function (p) {
-      pendingIds[p.id] = true;
-      return {
-        id: p.id,
-        baseRev: p.baseRev || 0,
-        deleted: Boolean(p.deleted),
-        clientMutationId: p.clientMutationId || newUid(),
-        nombre: p.nombre,
-        cantidadLote: p.cantidadLote,
-        precioVenta: p.precioVenta,
-        paquetesEnteros: p.paquetesEnteros,
-        insumos: p.insumos
-      };
-    });
+    var syncToken = state.deviceToken;
+    var sentMutations = Object.create(null);
+    var resp;
+    try {
+      var dirtyItems = state.products.filter(function (p) { return p && p.dirty; });
+      var changes = dirtyItems.map(function (p) {
+        if (!p.clientMutationId) p.clientMutationId = newUid();
+        sentMutations[p.id] = p.clientMutationId;
+        return {
+          id: p.id,
+          baseRev: p.baseRev || 0,
+          deleted: Boolean(p.deleted),
+          clientMutationId: p.clientMutationId,
+          nombre: p.nombre,
+          cantidadLote: p.cantidadLote,
+          precioVenta: p.precioVenta,
+          paquetesEnteros: p.paquetesEnteros,
+          insumos: p.insumos
+        };
+      });
 
-    var resp = await postGas({
-      action: 'sync',
-      deviceToken: state.deviceToken,
-      changes: changes
-    });
+      resp = await postGas({
+        action: 'sync',
+        deviceToken: syncToken,
+        changes: changes
+      });
+    } finally {
+      state.syncInFlight = false;
+    }
 
-    state.syncInFlight = false;
+    if (!state.deviceToken || state.deviceToken !== syncToken) {
+      state.syncQueued = false;
+      return;
+    }
 
     if (resp && resp.ok) {
-      // Limpiar flag dirty de lo enviado que fue aceptado
+      var serverList = Array.isArray(resp.products) ? resp.products : [];
+      var serverById = Object.create(null);
+      for (var sIdx = 0; sIdx < serverList.length; sIdx++) {
+        if (serverList[sIdx] && serverList[sIdx].id) {
+          serverById[serverList[sIdx].id] = serverList[sIdx];
+        }
+      }
+
+      var stillDirty = Object.create(null);
       state.products.forEach(function (p) {
-        if (pendingIds[p.id]) p.dirty = false;
+        if (!p) return;
+        if (sentMutations[p.id] && p.clientMutationId === sentMutations[p.id]) {
+          p.dirty = false;
+        } else if (p.dirty) {
+          var sp = serverById[p.id];
+          if (sp && sentMutations[p.id] && sp.lastMutationId === sentMutations[p.id]) {
+            p.rev = sp.rev || p.rev;
+            p.baseRev = sp.rev || p.baseRev;
+          }
+          stillDirty[p.id] = true;
+        }
       });
       state.serverRev = resp.serverRev || state.serverRev;
-      var stillDirty = {};
-      mergeServerProducts(Array.isArray(resp.products) ? resp.products : [], stillDirty);
-      setSyncPill('ok', 'Sincronizado');
-      if (state.view === 'home') renderHome();
+      mergeServerProducts(serverList, stillDirty);
+      if (state.syncQueued || Object.keys(stillDirty).length > 0) {
+        state.syncQueued = false;
+        scheduleSync(true);
+      } else {
+        setSyncPill('ok', 'Sincronizado');
+        if (state.view === 'home') renderHome();
+      }
       return;
     }
 
     if (resp && (resp.code === 'UNAUTHORIZED' || resp.code === 'SERVER_PIN_NOT_CONFIGURED')) {
+      state.syncQueued = false;
       state.deviceToken = '';
       writeStorage(KEY_TOKEN, '');
       setSyncPill('auth', 'Clave requerida');
       openPinModal(resp.code === 'SERVER_PIN_NOT_CONFIGURED' ? resp.message : 'Sesión vencida o clave cambiada. Ingresá tu clave.');
+      return;
+    }
+
+    if (resp && (
+      resp.code === 'PRODUCT_TOO_LARGE' ||
+      resp.code === 'PAYLOAD_TOO_LARGE' ||
+      resp.code === 'TOO_MANY_CHANGES' ||
+      resp.code === 'INVALID_PRODUCT_ID' ||
+      resp.code === 'STORAGE_LIMIT_REACHED'
+    )) {
+      state.syncQueued = false;
+      setSyncPill('offline', 'Revisar límite de datos');
+      showToast(resp.message || 'Un producto supera el límite permitido en la nube.');
       return;
     }
 
@@ -1655,6 +1726,7 @@
         var restoreIdx = state.products.findIndex(function (p) { return p.id === snapshot.id; });
         if (restoreIdx >= 0) {
           state.products[restoreIdx].deleted = false;
+          state.products[restoreIdx].baseRev = state.products[restoreIdx].rev || 0;
           state.products[restoreIdx].dirty = true;
           state.products[restoreIdx].clientMutationId = newUid();
           state.products[restoreIdx].updatedAt = new Date().toISOString();
@@ -1751,8 +1823,8 @@
     var pin = document.getElementById('inputPin').value.trim();
     var errEl = document.getElementById('modalPinError');
     var srvEl = document.getElementById('modalPinServerAlert');
-    if (pin.length < 4) {
-      errEl.textContent = 'Ingresá al menos 4 caracteres.';
+    if (pin.length < 4 || pin.length > MAX_AUTH_FIELD_CHARS) {
+      errEl.textContent = pin.length < 4 ? 'Ingresá al menos 4 caracteres.' : 'La clave supera el máximo permitido.';
       errEl.classList.remove('hidden');
       return;
     }
@@ -1777,7 +1849,7 @@
       var hasDirty = state.products.some(function (p) { return p && p.dirty; });
       if (hasDirty) {
         // Primero bajar sin pisar los borradores locales sucios y luego sincronizarlos
-        var dirtyMap = {};
+        var dirtyMap = Object.create(null);
         state.products.forEach(function (p) { if (p && p.dirty) dirtyMap[p.id] = true; });
         mergeServerProducts(Array.isArray(resp.products) ? resp.products : [], dirtyMap);
         document.getElementById('modalPin').classList.add('hidden');
@@ -1803,6 +1875,44 @@
 
     errEl.textContent = (resp && resp.message) || 'No se pudo conectar.';
     errEl.classList.remove('hidden');
+  }
+
+  function openSessionModal() {
+    var modal = document.getElementById('modalSession');
+    var desc = document.getElementById('modalSessionDesc');
+    var activeCount = getActiveProducts().length;
+    desc.textContent = 'Este celu está conectado con tu planilla (' + activeCount + (activeCount === 1 ? ' producto).' : ' productos).');
+    modal.classList.remove('hidden');
+    nav.push('modalSession', function () { modal.classList.add('hidden'); });
+    setTimeout(function () { document.getElementById('btnSessionSync').focus(); }, 40);
+  }
+
+  async function disconnectSession(wipeLocal) {
+    var token = state.deviceToken;
+    state.syncQueued = false;
+    if (state.syncTimer) clearTimeout(state.syncTimer);
+
+    state.deviceToken = '';
+    state.localOnly = true;
+    writeStorage(KEY_TOKEN, '');
+    writeStorage(KEY_LOCAL_ONLY, '1');
+
+    if (wipeLocal) {
+      state.products = [];
+      state.serverRev = 0;
+      writeStorage(KEY_PRODUCTS, '[]');
+      writeStorage(KEY_SERVER_REV, '0');
+    }
+
+    document.getElementById('modalSession').classList.add('hidden');
+    nav.popTopViaUi();
+    setSyncPill('offline', 'Modo local en este celu');
+    renderHome();
+    showToast(wipeLocal ? 'Sesión cerrada y datos locales borrados' : 'Celu desconectado de la nube');
+
+    if (token) {
+      postGas({ action: 'logout', deviceToken: token }).catch(function () {});
+    }
   }
 
   function openCascadeModal(cascade) {
@@ -1855,7 +1965,7 @@
       if (!state.deviceToken) {
         openPinModal();
       } else {
-        runSync();
+        openSessionModal();
       }
     });
 
@@ -1923,6 +2033,10 @@
     });
 
     document.getElementById('btnAddInsumo').addEventListener('click', function () {
+      if (state.draft.insumos.length >= MAX_INSUMOS_PER_PRODUCT) {
+        showToast('Máximo ' + MAX_INSUMOS_PER_PRODUCT + ' insumos por producto.');
+        return;
+      }
       state.draft.insumos.push(createEmptyInsumo());
       renderInsumosList();
       updateEditorCalculations();
@@ -1966,7 +2080,7 @@
     // Modal PIN
     document.getElementById('btnPinSubmit').addEventListener('click', submitPin);
     document.getElementById('inputPin').addEventListener('keydown', function (e) {
-      if (e.key === 'Enter') submitPin();
+      if (e.key === 'Enter' && !document.getElementById('btnPinSubmit').disabled) submitPin();
     });
     document.getElementById('btnPinCancel').addEventListener('click', function () {
       state.localOnly = true;
@@ -2014,6 +2128,23 @@
       nav.popTopViaUi();
     });
 
+    // Modal Sesion nube
+    document.getElementById('btnSessionSync').addEventListener('click', function () {
+      document.getElementById('modalSession').classList.add('hidden');
+      nav.popTopViaUi();
+      runSync();
+    });
+    document.getElementById('btnSessionDisconnect').addEventListener('click', function () {
+      disconnectSession(false);
+    });
+    document.getElementById('btnSessionDisconnectWipe').addEventListener('click', function () {
+      disconnectSession(true);
+    });
+    document.getElementById('btnSessionClose').addEventListener('click', function () {
+      document.getElementById('modalSession').classList.add('hidden');
+      nav.popTopViaUi();
+    });
+
     window.addEventListener('keydown', function (e) {
       if (e.key !== 'Escape') return;
       if (!document.getElementById('modalUnsaved').classList.contains('hidden')) {
@@ -2022,6 +2153,8 @@
         state.pendingCascade = null;
         document.getElementById('modalCascade').classList.add('hidden');
         nav.popTopViaUi();
+      } else if (!document.getElementById('modalSession').classList.contains('hidden')) {
+        document.getElementById('btnSessionClose').click();
       } else if (!document.getElementById('modalPin').classList.contains('hidden')) {
         document.getElementById('btnPinCancel').click();
       }
@@ -2048,6 +2181,7 @@
 
     function isAnyModalOpen() {
       return !document.getElementById('modalPin').classList.contains('hidden') ||
+        !document.getElementById('modalSession').classList.contains('hidden') ||
         !document.getElementById('modalCascade').classList.contains('hidden') ||
         !document.getElementById('modalUnsaved').classList.contains('hidden');
     }

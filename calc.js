@@ -7,6 +7,8 @@
 }(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
+  var MAX_SAFE_NUM = 1e12;
+
   function ceilSafe(n) {
     if (typeof n !== 'number' || !isFinite(n) || n <= 0) return 0;
     return Math.max(0, Math.ceil(n - 1e-9));
@@ -23,7 +25,7 @@
    */
   function parseNum(value, kind) {
     if (typeof value === 'number') {
-      return isFinite(value) && value >= 0 ? value : 0;
+      return isFinite(value) && value >= 0 && value <= MAX_SAFE_NUM ? value : 0;
     }
     if (value === null || value === undefined) return 0;
 
@@ -61,7 +63,7 @@
 
     if (!/^\d+(\.\d+)?$/.test(str)) return 0;
     var num = parseFloat(str);
-    return isFinite(num) && num >= 0 ? num : 0;
+    return isFinite(num) && num >= 0 && num <= MAX_SAFE_NUM ? num : 0;
   }
 
   function hasAmbiguousQtyDot(raw) {
@@ -210,7 +212,7 @@
     var costoUnitario = 0;
     var inversionFija = 0;
     var hasPaquete = false;
-    var gruposPaquete = {};
+    var gruposPaquete = Object.create(null);
     var limitingYield = null;
     var limitingName = '';
 
@@ -314,7 +316,7 @@
       { label: 'x2,5', mult: 2.5 },
       { label: 'x3', mult: 3 }
     ];
-    var seen = {};
+    var seen = Object.create(null);
     var out = [];
     for (var i = 0; i < presets.length; i++) {
       var price = roundPracticalPrice(costoUnitario * presets[i].mult);
@@ -340,7 +342,7 @@
       { label: '+30%', price: roundToStep(metrics.precioVenta * 1.3), isCurrent: false }
     ];
 
-    var seen = {};
+    var seen = Object.create(null);
     seen[metrics.precioVenta] = true;
     var unique = [];
 
@@ -391,7 +393,7 @@
         return String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
       });
 
-    var map = {};
+    var map = Object.create(null);
     var order = [];
 
     for (var i = 0; i < sorted.length; i++) {
@@ -435,7 +437,7 @@
     if (activeOthers.length === 0) return { changes: [], affectedProductIds: [], affectedProductNames: [] };
 
     var draftInsumos = Array.isArray(draftProduct.insumos) ? draftProduct.insumos : [];
-    var changesByKey = {};
+    var changesByKey = Object.create(null);
 
     for (var i = 0; i < draftInsumos.length; i++) {
       var dIns = draftInsumos[i];
@@ -473,8 +475,8 @@
                 unidadMedida: dUnidad,
                 precioCompra: dPrecio,
                 traeCantidad: dTrae,
-                productIds: {},
-                productNames: {}
+                productIds: Object.create(null),
+                productNames: Object.create(null)
               };
             }
             changesByKey[changeKey].productIds[other.id] = true;
@@ -485,8 +487,8 @@
     }
 
     var changes = [];
-    var allProdIds = {};
-    var allProdNames = {};
+    var allProdIds = Object.create(null);
+    var allProdNames = Object.create(null);
     var cKeys = Object.keys(changesByKey);
 
     for (var k = 0; k < cKeys.length; k++) {

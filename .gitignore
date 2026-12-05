@@ -9,3 +9,13 @@ graphify-out/
 *.log
 .DS_Store
 Thumbs.db
+
+# Claves de firma Android / builds locales
+*.jks
+*.keystore
+*.p12
+*.key
+*.pem
+key.properties
+*.apk
+*.aab

@@ -1,4 +1,4 @@
-var CACHE_NAME = 'presupuesto-amorcito-v8';
+var CACHE_NAME = 'presupuesto-amorcito-v9';
 var SHELL_ASSETS = [
   './',
   './index.html',
@@ -58,7 +58,7 @@ self.addEventListener('fetch', function (event) {
   // Cache-First para tipografias e iconos inmutables (evita FOUT en movil)
   if (/\.(woff2|png|ico)$/i.test(url.pathname)) {
     event.respondWith(
-      caches.match(req).then(function (cached) {
+      caches.match(req, { ignoreSearch: true }).then(function (cached) {
         if (cached) return cached;
         return fetch(req).then(function (networkRes) {
           if (networkRes && networkRes.status === 200 && networkRes.type === 'basic') {
@@ -68,6 +68,8 @@ self.addEventListener('fetch', function (event) {
             });
           }
           return networkRes;
+        }).catch(function () {
+          return Response.error();
         });
       })
     );
@@ -85,10 +87,12 @@ self.addEventListener('fetch', function (event) {
       }
       return networkRes;
     }).catch(function () {
-      return caches.match(req).then(function (cached) {
+      return caches.match(req, { ignoreSearch: true }).then(function (cached) {
         if (cached) return cached;
         if (req.mode === 'navigate') {
-          return caches.match('./index.html');
+          return caches.match('./index.html').then(function (homeCached) {
+            return homeCached || Response.error();
+          });
         }
         return Response.error();
       });

@@ -24,8 +24,9 @@ Nunca ejecutar `clasp deploy` sin `-i AKfycbzexQ7u6MwJIszqigIE1Se_xcvLxNvdLPg-Wq
    - Abrir el proyecto en Google Apps Script → **Configuración del proyecto** (icono de engranaje ⚙️) → **Propiedades de script**.
    - Agregar propiedad:
      - **Propiedad**: `APP_PIN`
-     - **Valor**: elegir una clave de 4 o más caracteres (recomendado 6+ dígitos o palabra clave familiar).
+     - **Valor**: elegir una frase o clave robusta (recomendado **8 a 12+ caracteres** combinando letras y números; mínimo técnico del backend: 4 caracteres).
    - Ejecutar la función `autorizarPermisosYVerificar()` una vez desde el editor de Apps Script para autorizar los permisos de Google Sheets.
+   - Nota de aislamiento web: `localStorage` y `CacheStorage` se comparten entre todos los repositorios publicados bajo `https://briansmaldoni.github.io/*`; mantener ese origen libre de sitios con scripts externos no confiables.
 
 2. **Nota para Android TWA (`assetlinks.json` en GitHub Pages)**:
    - Esta app se sirve desde la subruta `https://briansmaldoni.github.io/Productos-Amorcito/`.

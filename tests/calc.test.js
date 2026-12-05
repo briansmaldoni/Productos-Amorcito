@@ -173,4 +173,40 @@ test('formatMoneyInput formatea miles es-AR y conserva posicion del cursor', () 
   assert.deepEqual(Calc.formatMoneyInput('', 0), { value: '', cursor: 0 });
 });
 
+test('parseNum acota valores superiores a 1e12 para evitar Infinity/NaN', () => {
+  assert.equal(Calc.parseNum(1e12, 'money'), 1e12);
+  assert.equal(Calc.parseNum(1e13, 'money'), 0);
+  assert.equal(Calc.parseNum('99999999999999', 'qty'), 0);
+});
+
+test('deriveInsumoCatalog y findCascadeAffectedProducts soportan claves reservadas de Object.prototype', () => {
+  const products = [
+    {
+      id: 'p1',
+      rev: 2,
+      deleted: false,
+      nombre: 'Prod prototipo',
+      insumos: [
+        { nombre: 'constructor', modo: 'unidad', precioCompra: 100, usaCantidad: 1 },
+        { nombre: '__proto__', modo: 'unidad', precioCompra: 200, usaCantidad: 1 },
+        { nombre: 'toString', modo: 'unidad', precioCompra: 300, usaCantidad: 1 }
+      ]
+    }
+  ];
+
+  const catalog = Calc.deriveInsumoCatalog(products);
+  assert.equal(catalog.length, 3);
+  assert.ok(catalog.find((c) => c.key === 'constructor'));
+  assert.ok(catalog.find((c) => c.key === '__proto__'));
+  assert.ok(catalog.find((c) => c.key === 'tostring'));
+
+  const cascade = Calc.findCascadeAffectedProducts(products, {
+    id: 'p2',
+    nombre: 'Otro',
+    insumos: [{ nombre: 'constructor', modo: 'unidad', precioCompra: 150, usaCantidad: 1 }]
+  });
+  assert.deepEqual(cascade.affectedProductIds, ['p1']);
+});
+
+
 
