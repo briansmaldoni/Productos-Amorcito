@@ -565,6 +565,12 @@
     return div;
   }
 
+  function hideHomeView() {
+    var homeEl = document.getElementById('viewHome');
+    homeEl.classList.remove('is-boot');
+    homeEl.classList.add('hidden');
+  }
+
   function showHomeScreen(fromPop) {
     state.view = 'home';
     state.detailProductId = null;
@@ -589,7 +595,7 @@
     if (!prod) return;
     state.view = 'detail';
     state.detailProductId = prod.id;
-    document.getElementById('viewHome').classList.add('hidden');
+    hideHomeView();
     document.getElementById('viewEditor').classList.add('hidden');
     document.getElementById('viewDetail').classList.remove('hidden');
     renderProductDetail(prod);
@@ -612,7 +618,7 @@
     state.view = 'detail';
     state.activeAcIndex = -1;
     document.getElementById('viewEditor').classList.add('hidden');
-    document.getElementById('viewHome').classList.add('hidden');
+    hideHomeView();
     document.getElementById('viewDetail').classList.remove('hidden');
     renderProductDetail(prod);
     if (!fromPop && nav.stack.length > 0 && nav.stack[nav.stack.length - 1].id === 'editor') {
@@ -766,7 +772,7 @@
   function enterEditorView() {
     state.view = 'editor';
     state.activeAcIndex = -1;
-    document.getElementById('viewHome').classList.add('hidden');
+    hideHomeView();
     document.getElementById('viewDetail').classList.add('hidden');
     document.getElementById('viewEditor').classList.remove('hidden');
 
@@ -2163,7 +2169,17 @@
 
   function registerServiceWorker() {
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(function () {});
+      navigator.serviceWorker.register('./sw.js', { scope: './' }).then(function (reg) {
+        setTimeout(function () {
+          if (navigator.onLine === false) return;
+          if (reg.active) {
+            reg.update().catch(function () {});
+          }
+          if (navigator.serviceWorker.controller) {
+            navigator.serviceWorker.controller.postMessage({ type: 'REFRESH_SHELL' });
+          }
+        }, 4500);
+      }).catch(function () {});
     }
     if (navigator.storage && navigator.storage.persist) {
       navigator.storage.persist().catch(function () {});
@@ -2255,15 +2271,6 @@
     window.addEventListener('touchcancel', finishPull, { passive: true });
   }
 
-  function dismissBootSplash() {
-    var splash = document.getElementById('bootSplash');
-    if (!splash) return;
-    splash.classList.add('is-ready');
-    setTimeout(function () {
-      if (splash.parentNode) splash.parentNode.removeChild(splash);
-    }, 260);
-  }
-
   function init() {
     loadLocalState();
     bindEvents();
@@ -2271,7 +2278,6 @@
     setupPullToRefresh();
     registerServiceWorker();
     renderHome();
-    dismissBootSplash();
 
     if (state.deviceToken) {
       runSync();
