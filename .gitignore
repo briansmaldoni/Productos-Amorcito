@@ -19,3 +19,9 @@ Thumbs.db
 key.properties
 *.apk
 *.aab
+
+# Build local de Android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
